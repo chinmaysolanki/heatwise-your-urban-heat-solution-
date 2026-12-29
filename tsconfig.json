@@ -1,15 +1,15 @@
 {
   "compilerOptions": {
-    "target": "ES2017",
+    "target": "ES2022",
     "lib": [
       "dom",
       "dom.iterable",
       "esnext"
     ],
-    "allowJs": true,
+    "allowJs": false,
     "skipLibCheck": true,
     "strict": true,
-    "noImplicitAny": false,
+    "noUncheckedIndexedAccess": true,
     "noEmit": true,
     "esModuleInterop": true,
     "module": "esnext",
@@ -25,16 +25,7 @@
     ],
     "paths": {
       "@/*": [
-        "./*"
-      ],
-      "@/models": [
-        "./models"
-      ],
-      "@/ar": [
-        "./src/ar"
-      ],
-      "@/live-ar/*": [
-        "./src/live-ar/*"
+        "./src/*"
       ]
     }
   },
@@ -42,11 +33,13 @@
     "next-env.d.ts",
     "**/*.ts",
     "**/*.tsx",
-    ".next/types/**/*.ts"
+    ".next/types/**/*.ts",
+    ".next/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",
-    "recommendation engine",
-    "heatwise-native"
+    ".next",
+    "playwright-report",
+    "test-results"
   ]
 }

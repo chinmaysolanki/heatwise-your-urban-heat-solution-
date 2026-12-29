@@ -1,2 +1,0 @@
--r ../training/requirements.txt
-joblib>=1.3
