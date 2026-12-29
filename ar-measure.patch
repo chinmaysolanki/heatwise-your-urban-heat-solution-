@@ -1,0 +1,883 @@
+From 1458c3da574e9ed56b0f86a39b0cf0010c5dca04 Mon Sep 17 00:00:00 2001
+From: chinmaysolanki <chinmaysolanki@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:08:25 +0530
+Subject: [PATCH] Measure a space by scanning it with the phone camera
+
+---
+ e2e/ar.spec.ts                          | 112 ++++++++++
+ next.config.ts                          |   2 +-
+ src/app/method/page.tsx                 |   9 +
+ src/components/wizard/ArMeasure.tsx     | 281 ++++++++++++++++++++++++
+ src/components/wizard/ProjectWizard.tsx |  28 ++-
+ src/lib/measure/ar.ts                   |  79 +++++++
+ src/lib/measure/geometry.ts             |  57 +++--
+ src/lib/measure/types.ts                |   4 +-
+ src/lib/measure/webxr.ts                |  35 +++
+ src/lib/validation.ts                   |   5 +-
+ tests/ar.test.ts                        |  75 +++++++
+ 11 files changed, 659 insertions(+), 28 deletions(-)
+ create mode 100644 e2e/ar.spec.ts
+ create mode 100644 src/components/wizard/ArMeasure.tsx
+ create mode 100644 src/lib/measure/ar.ts
+ create mode 100644 src/lib/measure/webxr.ts
+ create mode 100644 tests/ar.test.ts
+
+diff --git a/e2e/ar.spec.ts b/e2e/ar.spec.ts
+new file mode 100644
+index 0000000..2fd219b
+--- /dev/null
++++ b/e2e/ar.spec.ts
+@@ -0,0 +1,112 @@
++import { expect, test } from "@playwright/test";
++
++const user = { name: "Scan Tester", email: `scan+${Date.now()}@example.com`, password: "scan-tester-pass-1" };
++
++test.use({ viewport: { width: 390, height: 844 } });
++
++test("camera scan measures a turned 4 × 3 m space and saves it", async ({ page }) => {
++  // A stand-in for the phone's AR system. The camera sits 1.5 m above the floor, looking straight down at (cam.x, cam.z).
++  await page.addInitScript(() => {
++    const cam = { x: 0, z: 0, floor: true };
++    const matrix = (x: number, y: number, z: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
++    const down = () => [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, cam.x, 0, cam.z, 1];
++    const downInverse = () => [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, -cam.x, cam.z, 0, 1];
++    const proj = [2, 0, 0, 0, 0, 0.92, 0, 0, 0, 0, -1, -1, 0, 0, -0.1, 0];
++    const frame = {
++      getViewerPose: () => ({
++        transform: { matrix: down(), inverse: { matrix: downInverse() } },
++        views: [{ projectionMatrix: proj, transform: { matrix: down(), inverse: { matrix: downInverse() } } }],
++      }),
++      getHitTestResults: () => (cam.floor ? [{ getPose: () => ({ transform: { matrix: matrix(cam.x, -1.5, cam.z) } }) }] : []),
++    };
++    class Session extends EventTarget {
++      ended = false;
++      updateRenderState() {}
++      requestReferenceSpace = async () => new EventTarget();
++      requestHitTestSource = async () => ({ cancel() {} });
++      requestAnimationFrame(cb: (t: number, f: unknown) => void) {
++        return requestAnimationFrame((t) => !this.ended && cb(t, frame));
++      }
++      async end() {
++        this.ended = true;
++        this.dispatchEvent(new Event("end"));
++      }
++    }
++    Object.defineProperty(navigator, "xr", { value: { isSessionSupported: async () => true, requestSession: async () => new Session() } });
++    Object.assign(window, { __cam: cam, XRWebGLLayer: class { framebuffer = null; } });
++  });
++
++  await page.goto("/sign-up");
++  await page.getByLabel("Your name").fill(user.name);
++  await page.getByLabel("Email").fill(user.email);
++  await page.getByLabel("Password").fill(user.password);
++  await page.getByRole("button", { name: "Create account" }).click();
++  await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
++  await page.goto("/projects/new");
++  await page.getByLabel("Project name").fill("Scanned terrace");
++  await page.getByLabel("Area or city").fill("New Del");
++  await page.getByRole("option", { name: /New Delhi/ }).click();
++  await page.getByRole("button", { name: "Continue" }).click();
++
++  await page.getByRole("tab", { name: "Scan with camera" }).click();
++  await page.getByRole("button", { name: "Open camera and scan" }).click();
++  const overlay = page.getByTestId("ar-overlay");
++  await expect(overlay.getByText("Floor found")).toBeVisible();
++  await expect(overlay.getByRole("button", { name: "Done" })).toBeDisabled();
++
++  const aimAt = (x: number, z: number, floor = true) =>
++    page.evaluate(([x, z, floor]) => Object.assign((window as unknown as { __cam: object }).__cam, { x, z, floor }), [x, z, floor] as const);
++  // 4 × 3 m rectangle turned by 30°. The third corner has no detected surface and uses the known floor level.
++  const a = Math.PI / 6;
++  const pts = [[0, 0], [4, 0], [4, 3], [0, 3]].map(([x, y]) => [x! * Math.cos(a) - y! * Math.sin(a), x! * Math.sin(a) + y! * Math.cos(a)] as const);
++  for (const [i, [x, z]] of pts.entries()) {
++    await aimAt(x, z, i !== 2);
++    if (i > 0) await expect(overlay.getByText(`${i % 2 ? "4.00" : "3.00"} m from the last corner`)).toBeVisible();
++    await overlay.getByRole("button", { name: `Mark corner ${i + 1}` }).click();
++  }
++  await overlay.getByRole("button", { name: /Mark corner/ }).click();
++  await expect(overlay.getByText(/on top of the last corner/)).toBeVisible();
++  await aimAt(pts[3]![0] + 0.4, pts[3]![1] - 0.3);
++  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/overlay.png` });
++  await overlay.getByRole("button", { name: "Undo" }).click();
++  await aimAt(pts[3]![0], pts[3]![1]);
++  await expect(overlay.getByText("4.00 m from the last corner")).toBeVisible();
++  await overlay.getByRole("button", { name: "Mark corner 4" }).click();
++  await overlay.getByRole("button", { name: "Done" }).click();
++
++  await expect(overlay).toBeHidden();
++  await expect(page.getByText("12.0 m²")).toBeVisible();
++  await expect(page.getByText("4 m × 3 m")).toBeVisible();
++  // The step must fit a phone screen without sideways scrolling.
++  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
++  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/result.png`, fullPage: true });
++  await page.getByRole("button", { name: "Use these measurements" }).click();
++  await expect(page.getByLabel("Length (m)")).toHaveValue("4");
++  await expect(page.getByLabel("Width (m)")).toHaveValue("3");
++  await expect(page.getByText(/from your scan/)).toBeVisible();
++
++  await page.getByRole("button", { name: "Continue" }).click();
++  await page.getByRole("button", { name: "Continue" }).click();
++  await page.getByRole("button", { name: "Build my plan" }).click();
++  await expect(page).toHaveURL(/\/projects\/[a-z0-9]{16}$/, { timeout: 30_000 });
++  await expect(page.getByRole("heading", { level: 1, name: "Scanned terrace" })).toBeVisible();
++});
++
++test("a browser without AR points to the photo option", async ({ page }) => {
++  await page.addInitScript(() => Object.defineProperty(navigator, "xr", { value: undefined }));
++  await page.goto("/sign-in");
++  await page.getByLabel("Email").fill(user.email);
++  await page.getByLabel("Password").fill(user.password);
++  await page.getByRole("button", { name: "Sign in" }).click();
++  await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
++  await page.goto("/projects/new");
++  await page.getByLabel("Project name").fill("No AR");
++  await page.getByLabel("Area or city").fill("New Del");
++  await page.getByRole("option", { name: /New Delhi/ }).click();
++  await page.getByRole("button", { name: "Continue" }).click();
++  await page.getByRole("tab", { name: "Scan with camera" }).click();
++  await expect(page.getByText("Camera scan does not work in this browser")).toBeVisible();
++  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/noar.png`, fullPage: true });
++  await page.getByRole("button", { name: "Measure from a photo" }).click();
++  await expect(page.getByText("Choose a photo of the space")).toBeVisible();
++});
+diff --git a/next.config.ts b/next.config.ts
+index 2d04f01..81d097b 100644
+--- a/next.config.ts
++++ b/next.config.ts
+@@ -4,7 +4,7 @@ const securityHeaders = [
+   { key: "X-Content-Type-Options", value: "nosniff" },
+   { key: "X-Frame-Options", value: "DENY" },
+   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+-  { key: "Permissions-Policy", value: "camera=(self), geolocation=(self), microphone=()" },
++  { key: "Permissions-Policy", value: "camera=(self), geolocation=(self), microphone=(), xr-spatial-tracking=(self)" },
+   { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
+ ];
+ 
+diff --git a/src/app/method/page.tsx b/src/app/method/page.tsx
+index c00ed4c..dbc5a5c 100644
+--- a/src/app/method/page.tsx
++++ b/src/app/method/page.tsx
+@@ -100,6 +100,15 @@ export default function Method() {
+           </p>
+         </Section>
+ 
++        <Section title="Camera scan">
++          <p>
++            On Android phones with Chrome and Google&apos;s AR support, the phone tracks its own movement and finds the floor
++            through the camera. You mark each corner, and we get its position in metres, so no reference object is needed. The
++            first corner sets the floor level and the rest are placed on it. Dim light, shiny tiles and fast movement make it
++            less accurate. We have not published an error figure for it, so check one side with a tape.
++          </p>
++        </Section>
++
+         <Section title="Photo measuring">
+           <p>
+             Put an object of known size flat on the floor (an A4 sheet is 0.297 m on its long side), take the photo from as
+diff --git a/src/components/wizard/ArMeasure.tsx b/src/components/wizard/ArMeasure.tsx
+new file mode 100644
+index 0000000..cb40287
+--- /dev/null
++++ b/src/components/wizard/ArMeasure.tsx
+@@ -0,0 +1,281 @@
++"use client";
++
++import { useCallback, useEffect, useRef, useState } from "react";
++import { Plus, ScanLine, Undo2, X } from "lucide-react";
++import { Button } from "@/components/ui/Button";
++import { aimPoint, floorDistance, levelHit, multiply, project, projectSegment, type Vec3 } from "@/lib/measure/ar";
++import { measureOutline } from "@/lib/measure/geometry";
++import type { Measurement } from "@/lib/measure/types";
++import { getXR, getXRLayer, type XRFrameLike, type XRHitSource, type XRSessionLike } from "@/lib/measure/webxr";
++
++const MAX_CORNERS = 40;
++const MIN_EDGE_M = 0.1;
++const RETICLE = Array.from({ length: 24 }, (_, i) => ({ x: 0.07 * Math.cos((i * Math.PI) / 12), z: 0.07 * Math.sin((i * Math.PI) / 12) }));
++
++export function ArMeasure({ onMeasured, onUsePhoto }: { onMeasured: (m: Measurement) => void; onUsePhoto: () => void }) {
++  const [support, setSupport] = useState<"checking" | "yes" | "no">("checking");
++  const [active, setActive] = useState(false);
++  const [starting, setStarting] = useState(false);
++  const [corners, setCorners] = useState<Vec3[]>([]);
++  const [canMark, setCanMark] = useState(false);
++  const [error, setError] = useState<string | null>(null);
++  const [result, setResult] = useState<Measurement | null>(null);
++
++  const overlayRef = useRef<HTMLDivElement>(null);
++  const svgRef = useRef<SVGSVGElement>(null);
++  const linesRef = useRef<SVGPathElement>(null);
++  const liveRef = useRef<SVGPathElement>(null);
++  const dotsRef = useRef<SVGPathElement>(null);
++  const reticleRef = useRef<SVGPathElement>(null);
++  const readoutRef = useRef<HTMLParagraphElement>(null);
++  const sessionRef = useRef<XRSessionLike | null>(null);
++  // Read by the frame loop, which runs outside React.
++  const cornersRef = useRef<Vec3[]>([]);
++  const aimRef = useRef<Vec3 | null>(null);
++
++  useEffect(() => {
++    let live = true;
++    const xr = getXR();
++    (xr ? xr.isSessionSupported("immersive-ar") : Promise.resolve(false))
++      .catch(() => false)
++      .then((ok) => live && setSupport(ok ? "yes" : "no"));
++    return () => {
++      live = false;
++      void sessionRef.current?.end().catch(() => {});
++    };
++  }, []);
++
++  const updateCorners = useCallback((next: Vec3[]) => {
++    cornersRef.current = next;
++    setCorners(next);
++  }, []);
++
++  function draw(viewProjection: number[]) {
++    const svg = svgRef.current;
++    if (!svg) return;
++    const w = svg.clientWidth;
++    const h = svg.clientHeight;
++    const pts = cornersRef.current;
++    const aim = aimRef.current;
++    const seg = (a: Vec3, b: Vec3) => {
++      const s = projectSegment(viewProjection, a, b, w, h);
++      return s ? `M${s[0].x} ${s[0].y}L${s[1].x} ${s[1].y}` : "";
++    };
++    linesRef.current?.setAttribute("d", pts.slice(1).map((p, i) => seg(pts[i]!, p)).join(""));
++    const last = pts.at(-1);
++    liveRef.current?.setAttribute("d", last && aim ? seg(last, aim) + (pts.length > 1 ? seg(aim, pts[0]!) : "") : "");
++    // Zero-length round-capped strokes draw as dots.
++    const dots = pts.map((p) => project(viewProjection, p, w, h)).filter((p) => p !== null);
++    dotsRef.current?.setAttribute("d", dots.map((p) => `M${p.x} ${p.y}h0`).join(""));
++    const ring = aim ? RETICLE.map((o) => project(viewProjection, { x: aim.x + o.x, y: aim.y, z: aim.z + o.z }, w, h)) : [];
++    reticleRef.current?.setAttribute(
++      "d",
++      ring.length && ring.every((p) => p !== null) ? `M${ring.map((p) => `${p!.x} ${p!.y}`).join("L")}Z` : "",
++    );
++    if (readoutRef.current)
++      readoutRef.current.textContent = !aim
++        ? "Point at the floor and move the phone slowly"
++        : last
++          ? `${floorDistance(last, aim).toFixed(2)} m from the last corner`
++          : "Floor found. Aim at the first corner";
++  }
++
++  async function start() {
++    const xr = getXR();
++    if (!xr || !overlayRef.current) return;
++    setError(null);
++    setResult(null);
++    setStarting(true);
++    let session: XRSessionLike | null = null;
++    try {
++      session = await xr.requestSession("immersive-ar", {
++        requiredFeatures: ["hit-test", "dom-overlay"],
++        domOverlay: { root: overlayRef.current },
++      });
++      const current = session;
++      sessionRef.current = current;
++      updateCorners([]);
++      aimRef.current = null;
++      setCanMark(false);
++
++      let ended = false;
++      let hitSource: XRHitSource | null = null;
++      current.addEventListener("end", () => {
++        ended = true;
++        sessionRef.current = null;
++        setActive(false);
++      });
++
++      const gl = document.createElement("canvas").getContext("webgl", { xrCompatible: true, alpha: true } as WebGLContextAttributes) as WebGLRenderingContext | null;
++      if (!gl) throw new Error("no webgl");
++      const layer = new (getXRLayer())(current, gl);
++      current.updateRenderState({ baseLayer: layer });
++      const [world, viewer] = await Promise.all([current.requestReferenceSpace("local"), current.requestReferenceSpace("viewer")]);
++      hitSource = await current.requestHitTestSource({ space: viewer });
++      if (ended) return;
++
++      // Tracking restarted from a new origin, so earlier corners no longer line up.
++      world.addEventListener("reset", () => {
++        if (!cornersRef.current.length) return;
++        updateCorners([]);
++        setError("The phone lost its position. Mark the corners again.");
++      });
++
++      const onFrame = (_: number, frame: XRFrameLike) => {
++        if (ended) return;
++        current.requestAnimationFrame(onFrame);
++        // Nothing is rendered in GL: a clear layer lets the camera show through, and the overlay draws the outline.
++        gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
++        gl.clearColor(0, 0, 0, 0);
++        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
++
++        const pose = frame.getViewerPose(world);
++        const view = pose?.views[0];
++        let aim: Vec3 | null = null;
++        if (pose && view) {
++          const camera = pose.transform.matrix;
++          let hit: Vec3 | null = null;
++          for (const r of frame.getHitTestResults(hitSource!)) {
++            const p = r.getPose(world);
++            hit = p && levelHit(p.transform.matrix, camera);
++            if (hit) break;
++          }
++          aim = aimPoint(hit, camera, cornersRef.current[0]?.y ?? null);
++        }
++        aimRef.current = aim;
++        setCanMark(aim !== null);
++        if (view) draw(multiply(view.projectionMatrix, view.transform.inverse.matrix));
++      };
++      setActive(true);
++      current.requestAnimationFrame(onFrame);
++    } catch (err) {
++      void session?.end().catch(() => {});
++      setError(
++        (err as DOMException).name === "NotAllowedError"
++          ? "Camera access was refused. Allow the camera for this site and try again."
++          : "The camera scan could not start. Try again, or measure from a photo.",
++      );
++    } finally {
++      setStarting(false);
++    }
++  }
++
++  function mark() {
++    const p = aimRef.current;
++    const pts = cornersRef.current;
++    if (!p || pts.length >= MAX_CORNERS) return;
++    const last = pts.at(-1);
++    if (last && floorDistance(last, p) < MIN_EDGE_M) {
++      setError("That is on top of the last corner. Move to the next one.");
++      return;
++    }
++    setError(null);
++    updateCorners([...pts, p]);
++  }
++
++  function finish() {
++    try {
++      const outlineM = cornersRef.current.map((p) => ({ x: p.x, y: p.z }));
++      const r = measureOutline(outlineM);
++      setResult({ method: "ar", outlineM, areaM2: r.areaM2, lengthM: Math.max(1, r.lengthM), widthM: Math.max(1, r.widthM) });
++      setError(null);
++      void sessionRef.current?.end().catch(() => {});
++    } catch (err) {
++      setError((err as Error).message);
++    }
++  }
++
++  return (
++    <div className="flex flex-col gap-4">
++      {support === "no" ? (
++        <div className="flex flex-col items-start gap-3 rounded-lg border border-line px-5 py-5">
++          <p className="font-medium">Camera scan does not work in this browser</p>
++          <p className="max-w-[52ch] text-sm text-muted">
++            It needs Chrome on an Android phone with Google Play Services for AR. On an iPhone or a computer, take a photo with
++            an A4 sheet on the floor instead.
++          </p>
++          <Button type="button" variant="secondary" onClick={onUsePhoto}>
++            Measure from a photo
++          </Button>
++        </div>
++      ) : (
++        <div className="flex flex-col items-start gap-3 rounded-lg border border-line px-5 py-5">
++          <ol className="list-decimal space-y-1 pl-5 text-sm text-muted">
++            <li>Point the phone at the floor and move it slowly until a ring appears.</li>
++            <li>Walk to each corner in order, aim the ring at it and tap Mark corner.</li>
++            <li>Tap Done after the last corner.</li>
++          </ol>
++          <p className="max-w-[52ch] text-sm text-muted">
++            Works best in daylight. Look up from the screen while you walk, and stay back from any open edge.
++          </p>
++          <Button type="button" onClick={() => void start()} disabled={support !== "yes" || starting || active}>
++            <ScanLine className="h-4 w-4" aria-hidden />
++            {starting ? "Opening camera…" : result ? "Scan again" : "Open camera and scan"}
++          </Button>
++        </div>
++      )}
++
++      {error && !active ? (
++        <p role="alert" className="text-sm text-danger">
++          {error}
++        </p>
++      ) : null}
++
++      {result && !active ? (
++        <div className="flex flex-wrap items-center justify-between gap-4 rounded-md border border-cool/40 bg-cool/5 px-4 py-3">
++          <p className="text-sm">
++            About <span className="font-medium tabular">{result.areaM2.toFixed(1)} m²</span>, planned as{" "}
++            <span className="tabular">
++              {result.lengthM} m × {result.widthM} m
++            </span>
++            . Check one side with a tape.
++          </p>
++          <Button type="button" onClick={() => onMeasured(result)}>
++            Use these measurements
++          </Button>
++        </div>
++      ) : null}
++
++      {/* The browser shows this element over the camera, so it must exist before the session starts. */}
++      <div ref={overlayRef} className={active ? "fixed inset-0 z-50 flex flex-col justify-between" : "hidden"} data-testid="ar-overlay">
++        <svg ref={svgRef} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden>
++          <path ref={linesRef} fill="none" stroke="#7fd1e8" strokeWidth={4} strokeLinecap="round" />
++          <path ref={liveRef} fill="none" stroke="#7fd1e8" strokeWidth={3} strokeDasharray="8 8" strokeOpacity={0.8} />
++          <path ref={dotsRef} fill="none" stroke="#ffc457" strokeWidth={16} strokeLinecap="round" />
++          <path ref={reticleRef} fill="#ffc457" fillOpacity={0.25} stroke="#ffc457" strokeWidth={3} />
++        </svg>
++        <div className="relative flex items-start justify-between gap-3 p-4">
++          <div className="rounded-md bg-night/85 px-3 py-2 text-sm">
++            <p ref={readoutRef} className="tabular" />
++            {error ? (
++              <p role="alert" className="mt-1 text-danger">
++                {error}
++              </p>
++            ) : null}
++          </div>
++          <button
++            type="button"
++            onClick={() => void sessionRef.current?.end().catch(() => {})}
++            className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-night/85"
++            aria-label="Close camera"
++          >
++            <X className="h-5 w-5" aria-hidden />
++          </button>
++        </div>
++        <div className="relative flex items-center justify-center gap-3 bg-night/85 p-4 pb-8">
++          <Button type="button" variant="ghost" className="h-12" disabled={!corners.length} onClick={() => updateCorners(corners.slice(0, -1))}>
++            <Undo2 className="h-4 w-4" aria-hidden />
++            Undo
++          </Button>
++          <Button type="button" className="h-12 px-5" disabled={!canMark || corners.length >= MAX_CORNERS} onClick={mark}>
++            <Plus className="h-4 w-4" aria-hidden />
++            Mark corner {corners.length + 1}
++          </Button>
++          <Button type="button" variant="secondary" className="h-12" disabled={corners.length < 3} onClick={finish}>
++            Done
++          </Button>
++        </div>
++      </div>
++    </div>
++  );
++}
+diff --git a/src/components/wizard/ProjectWizard.tsx b/src/components/wizard/ProjectWizard.tsx
+index 97252c9..a4a4c01 100644
+--- a/src/components/wizard/ProjectWizard.tsx
++++ b/src/components/wizard/ProjectWizard.tsx
+@@ -2,9 +2,10 @@
+ 
+ import { useRouter } from "next/navigation";
+ import { useEffect, useRef, useState } from "react";
+-import { Camera, Check, MapPin, Ruler } from "lucide-react";
++import { Camera, Check, MapPin, Ruler, ScanLine } from "lucide-react";
+ import { Button } from "@/components/ui/Button";
+ import { Choice, Field, Input } from "@/components/ui/Field";
++import { ArMeasure } from "./ArMeasure";
+ import { PhotoMeasure } from "./PhotoMeasure";
+ import type { Place } from "@/lib/climate/types";
+ import type { Side, SpaceType } from "@/lib/engine/types";
+@@ -191,7 +192,7 @@ export function ProjectWizard({
+   const [v, setV] = useState<WizardValues>(initial);
+   const [step, setStep] = useState(0);
+   const [errors, setErrors] = useState<Errors>({});
+-  const [sizeMode, setSizeMode] = useState<"manual" | "photo">(initial.measurement?.method === "photo" ? "photo" : "manual");
++  const [sizeMode, setSizeMode] = useState<"manual" | "ar" | "photo">(initial.measurement?.method === "photo" ? "photo" : "manual");
+   const [photo, setPhoto] = useState<Blob | null>(null);
+   const [busy, setBusy] = useState<string | null>(null);
+   const [serverError, setServerError] = useState<string | null>(null);
+@@ -282,8 +283,8 @@ export function ProjectWizard({
+   const area = Number(v.lengthM) * Number(v.widthM);
+ 
+   return (
+-    <div className="grid gap-10 md:grid-cols-[200px_1fr]">
+-      <nav aria-label="Steps" className="md:pt-2">
++    <div className="grid grid-cols-1 gap-10 md:grid-cols-[200px_minmax(0,1fr)]">
++      <nav aria-label="Steps" className="min-w-0 md:pt-2">
+         <ol className="flex gap-2 overflow-x-auto md:flex-col md:gap-1">
+           {STEPS.map((s, i) => (
+             <li key={s}>
+@@ -310,7 +311,7 @@ export function ProjectWizard({
+       </nav>
+ 
+       <form
+-        className="flex max-w-2xl flex-col gap-8"
++        className="flex min-w-0 max-w-2xl flex-col gap-8"
+         onSubmit={(e) => {
+           e.preventDefault();
+           if (step < STEPS.length - 1) go(step + 1);
+@@ -366,10 +367,11 @@ export function ProjectWizard({
+             ) : null}
+ 
+             <div className="flex flex-col gap-3">
+-              <div role="tablist" aria-label="How to measure" className="inline-flex w-fit rounded-md border border-line p-0.5">
++              <div role="tablist" aria-label="How to measure" className="flex w-fit max-w-full flex-wrap rounded-md border border-line p-0.5">
+                 {(
+                   [
+                     ["manual", "Type it", Ruler],
++                    ["ar", "Scan with camera", ScanLine],
+                     ["photo", "Measure from a photo", Camera],
+                   ] as const
+                 ).map(([k, label, Icon]) => (
+@@ -387,7 +389,15 @@ export function ProjectWizard({
+                 ))}
+               </div>
+ 
+-              {sizeMode === "photo" ? (
++              {sizeMode === "ar" ? (
++                <ArMeasure
++                  onUsePhoto={() => setSizeMode("photo")}
++                  onMeasured={(m) => {
++                    setV((s) => ({ ...s, measurement: m, lengthM: String(m.lengthM), widthM: String(m.widthM) }));
++                    setSizeMode("manual");
++                  }}
++                />
++              ) : sizeMode === "photo" ? (
+                 <PhotoMeasure
+                   onMeasured={(m, blob) => {
+                     setV((s) => ({ ...s, measurement: m, lengthM: String(m.lengthM), widthM: String(m.widthM) }));
+@@ -421,7 +431,9 @@ export function ProjectWizard({
+                     {area > 0 ? (
+                       <>
+                         <span className="tabular text-ink">{area.toFixed(1)} m²</span>
+-                        {v.measurement?.method === "photo" ? " from your photo. Edit the numbers if you have tape measurements." : "."}
++                        {v.measurement?.method === "photo" || v.measurement?.method === "ar"
++                          ? ` from your ${v.measurement.method === "ar" ? "scan" : "photo"}. Edit the numbers if you have tape measurements.`
++                          : "."}
+                       </>
+                     ) : (
+                       "Measure the open floor you can plant on, not the whole building."
+diff --git a/src/lib/measure/ar.ts b/src/lib/measure/ar.ts
+new file mode 100644
+index 0000000..06b3085
+--- /dev/null
++++ b/src/lib/measure/ar.ts
+@@ -0,0 +1,79 @@
++/** Pure maths for camera scanning. Matrices are column-major 4×4, as WebXR and WebGL give them. */
++
++export interface Vec3 {
++  x: number;
++  y: number;
++  z: number;
++}
++export type Mat4 = ArrayLike<number>;
++
++/** Hits this close to the first corner's height count as the same floor. */
++const FLOOR_TOLERANCE_M = 0.12;
++/** The floor is well below a phone held in the hand; this skips tables and parapet tops. */
++const MIN_CAMERA_HEIGHT_M = 0.5;
++/** Aiming further than this turns a small hand tremble into a large error. */
++const MAX_REACH_M = 10;
++const NEAR_W = 0.01;
++
++export function multiply(a: Mat4, b: Mat4): number[] {
++  const out = new Array<number>(16).fill(0);
++  for (let c = 0; c < 4; c++)
++    for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) out[c * 4 + r]! += a[k * 4 + r]! * b[c * 4 + k]!;
++  return out;
++}
++
++/** The hit position when the surface is level and below the camera, otherwise null. */
++export function levelHit(hitPose: Mat4, camera: Mat4): Vec3 | null {
++  if (hitPose[5]! < 0.95) return null;
++  if (camera[13]! - hitPose[13]! < MIN_CAMERA_HEIGHT_M) return null;
++  return { x: hitPose[12]!, y: hitPose[13]!, z: hitPose[14]! };
++}
++
++/**
++ * Where the centre of the screen meets the floor. The first corner fixes the floor height. After that
++ * every corner lands on that level, so walls, pots and plain floors with no detail do not break the outline.
++ */
++export function aimPoint(hit: Vec3 | null, camera: Mat4, floorY: number | null): Vec3 | null {
++  if (floorY === null) return hit;
++  if (hit && Math.abs(hit.y - floorY) <= FLOOR_TOLERANCE_M) return { x: hit.x, y: floorY, z: hit.z };
++  const dir = { x: -camera[8]!, y: -camera[9]!, z: -camera[10]! };
++  if (dir.y >= -0.05) return null;
++  const t = (floorY - camera[13]!) / dir.y;
++  if (t <= 0 || t > MAX_REACH_M) return null;
++  return { x: camera[12]! + dir.x * t, y: floorY, z: camera[14]! + dir.z * t };
++}
++
++export const floorDistance = (a: Vec3, b: Vec3) => Math.hypot(b.x - a.x, b.z - a.z);
++
++type Clip = [x: number, y: number, w: number];
++
++const toClip = (m: Mat4, p: Vec3): Clip => [
++  m[0]! * p.x + m[4]! * p.y + m[8]! * p.z + m[12]!,
++  m[1]! * p.x + m[5]! * p.y + m[9]! * p.z + m[13]!,
++  m[3]! * p.x + m[7]! * p.y + m[11]! * p.z + m[15]!,
++];
++
++const toScreen = ([x, y, w]: Clip, width: number, height: number) => ({
++  x: ((x / w + 1) / 2) * width,
++  y: ((1 - y / w) / 2) * height,
++});
++
++/** Screen position of a world point, or null when it is behind the camera. */
++export function project(viewProjection: Mat4, p: Vec3, width: number, height: number) {
++  const c = toClip(viewProjection, p);
++  return c[2] < NEAR_W ? null : toScreen(c, width, height);
++}
++
++/** Screen ends of a world segment, cut where it passes behind the camera. */
++export function projectSegment(viewProjection: Mat4, a: Vec3, b: Vec3, width: number, height: number) {
++  let ca = toClip(viewProjection, a);
++  let cb = toClip(viewProjection, b);
++  if (ca[2] < NEAR_W && cb[2] < NEAR_W) return null;
++  const cut = (from: Clip, to: Clip): Clip => {
++    const t = (NEAR_W - from[2]) / (to[2] - from[2]);
++    return [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, NEAR_W];
++  };
++  if (ca[2] < NEAR_W) ca = cut(ca, cb);
++  else if (cb[2] < NEAR_W) cb = cut(cb, ca);
++  return [toScreen(ca, width, height), toScreen(cb, width, height)] as const;
++}
+diff --git a/src/lib/measure/geometry.ts b/src/lib/measure/geometry.ts
+index f8a7745..4662088 100644
+--- a/src/lib/measure/geometry.ts
++++ b/src/lib/measure/geometry.ts
+@@ -28,35 +28,58 @@ export function selfIntersects(points: Point[]): boolean {
+   return false;
+ }
+ 
+-export interface PhotoMeasureResult {
++/**
++ * Longer ÷ shorter side of the smallest rectangle around the outline, at any angle.
++ * The smallest one always shares a direction with an edge between two of the points.
++ */
++export function outlineAspect(points: Point[]): number {
++  let best = { area: Infinity, ratio: 1 };
++  for (let i = 0; i < points.length; i++)
++    for (let j = i + 1; j < points.length; j++) {
++      const len = distance(points[i]!, points[j]!);
++      if (len === 0) continue;
++      const ux = (points[j]!.x - points[i]!.x) / len;
++      const uy = (points[j]!.y - points[i]!.y) / len;
++      const along = points.map((p) => p.x * ux + p.y * uy);
++      const across = points.map((p) => p.y * ux - p.x * uy);
++      const w = Math.max(...along) - Math.min(...along);
++      const h = Math.max(...across) - Math.min(...across);
++      if (w * h > 0 && w * h < best.area) best = { area: w * h, ratio: Math.max(w, h) / Math.min(w, h) };
++    }
++  return best.ratio;
++}
++
++export interface OutlineSize {
+   areaM2: number;
+-  /** Bounding-box sides in metres, longer first, used for the plan layout. */
++  /** Sides in metres, longer first, used for the plan layout. */
+   lengthM: number;
+   widthM: number;
++}
++
++const r2 = (n: number) => Math.round(n * 100) / 100;
++
++/** Area of an outline, and a rectangle that keeps that area and the outline's proportions. */
++export function measureOutline(outline: Point[], metresPerUnit = 1): OutlineSize {
++  if (outline.length < 3) throw new RangeError("Mark at least 3 corners");
++  if (selfIntersects(outline)) throw new RangeError("Outline edges cross; mark corners in order around the space");
++  const areaM2 = polygonArea(outline) * metresPerUnit ** 2;
++  if (areaM2 < 0.1) throw new RangeError("That outline is too small; mark the corners of the whole space");
++  const widthM = Math.sqrt(areaM2 / outlineAspect(outline));
++  return { areaM2: r2(areaM2), lengthM: r2(areaM2 / widthM), widthM: r2(widthM) };
++}
++
++export interface PhotoMeasureResult extends OutlineSize {
+   metresPerPx: number;
+ }
+ 
+ /**
+  * Scale from a reference of known length lying flat on the floor, then measure the outline.
+  * Assumes a roughly top-down photo; the UI tells the user this and shows ±15 % on the result.
+- * The rectangle we plan on keeps the measured area and the outline's aspect ratio.
+  */
+ export function measureFromPhoto(reference: [Point, Point], referenceLengthM: number, outline: Point[]): PhotoMeasureResult {
+   const refPx = distance(reference[0], reference[1]);
+   if (refPx < 10) throw new RangeError("Reference line is too short; draw it along the full object");
+-  if (referenceLengthM <= 0) throw new RangeError("Reference length must be positive");
+-  if (outline.length < 3) throw new RangeError("Mark at least 3 corners");
+-  if (selfIntersects(outline)) throw new RangeError("Outline edges cross; mark corners in order around the space");
+-
++  if (!(referenceLengthM > 0)) throw new RangeError("Reference length must be positive");
+   const metresPerPx = referenceLengthM / refPx;
+-  const areaM2 = polygonArea(outline) * metresPerPx ** 2;
+-  const xs = outline.map((p) => p.x);
+-  const ys = outline.map((p) => p.y);
+-  const bw = Math.max(...xs) - Math.min(...xs);
+-  const bh = Math.max(...ys) - Math.min(...ys);
+-  const ratio = Math.max(bw, bh) / Math.max(1, Math.min(bw, bh));
+-  const widthM = Math.sqrt(areaM2 / ratio);
+-  const lengthM = areaM2 / widthM;
+-  const r2 = (n: number) => Math.round(n * 100) / 100;
+-  return { areaM2: r2(areaM2), lengthM: r2(lengthM), widthM: r2(widthM), metresPerPx };
++  return { ...measureOutline(outline, metresPerPx), metresPerPx };
+ }
+diff --git a/src/lib/measure/types.ts b/src/lib/measure/types.ts
+index 36bd289..53586f3 100644
+--- a/src/lib/measure/types.ts
++++ b/src/lib/measure/types.ts
+@@ -4,11 +4,13 @@ export interface Point {
+ }
+ 
+ export interface Measurement {
+-  method: "manual" | "photo";
++  method: "manual" | "photo" | "ar";
+   /** Photo method only: pixels in the image's natural resolution. */
+   referencePx?: [Point, Point];
+   referenceLengthM?: number;
+   outlinePx?: Point[];
++  /** Camera scan only: corners on the floor in metres. */
++  outlineM?: Point[];
+   areaM2: number;
+   lengthM: number;
+   widthM: number;
+diff --git a/src/lib/measure/webxr.ts b/src/lib/measure/webxr.ts
+new file mode 100644
+index 0000000..217731e
+--- /dev/null
++++ b/src/lib/measure/webxr.ts
+@@ -0,0 +1,35 @@
++/** The small part of the WebXR API we use. TypeScript's DOM library does not include it. */
++import type { Mat4 } from "./ar";
++
++export interface XRTransform {
++  matrix: Mat4;
++  inverse: { matrix: Mat4 };
++}
++export interface XRSpaceLike extends EventTarget {
++  readonly __space?: never;
++}
++export interface XRHitSource {
++  cancel(): void;
++}
++export interface XRFrameLike {
++  getViewerPose(space: XRSpaceLike): { transform: XRTransform; views: { projectionMatrix: Mat4; transform: XRTransform }[] } | null;
++  getHitTestResults(source: XRHitSource): { getPose(space: XRSpaceLike): { transform: XRTransform } | null }[];
++}
++export interface XRSessionLike extends EventTarget {
++  updateRenderState(state: { baseLayer: unknown }): void;
++  requestReferenceSpace(type: "local" | "viewer"): Promise<XRSpaceLike>;
++  requestHitTestSource(options: { space: XRSpaceLike }): Promise<XRHitSource>;
++  requestAnimationFrame(callback: (time: number, frame: XRFrameLike) => void): number;
++  end(): Promise<void>;
++}
++export interface XRSystemLike {
++  isSessionSupported(mode: "immersive-ar"): Promise<boolean>;
++  requestSession(
++    mode: "immersive-ar",
++    options: { requiredFeatures: string[]; domOverlay: { root: Element } },
++  ): Promise<XRSessionLike>;
++}
++export type XRLayerConstructor = new (session: XRSessionLike, gl: WebGLRenderingContext) => { framebuffer: WebGLFramebuffer | null };
++
++export const getXR = () => (navigator as Navigator & { xr?: XRSystemLike }).xr;
++export const getXRLayer = () => (window as unknown as { XRWebGLLayer: XRLayerConstructor }).XRWebGLLayer;
+diff --git a/src/lib/validation.ts b/src/lib/validation.ts
+index 898e154..943adce 100644
+--- a/src/lib/validation.ts
++++ b/src/lib/validation.ts
+@@ -1,6 +1,8 @@
+ import { z } from "zod";
+ 
+ const point = z.object({ x: z.number().finite().min(0).max(20000), y: z.number().finite().min(0).max(20000) });
++/** Camera scan corners in metres, relative to where the scan started, so they can be negative. */
++const floorPoint = z.object({ x: z.number().finite().min(-200).max(200), y: z.number().finite().min(-200).max(200) });
+ 
+ export const preferencesSchema = z.object({
+   food: z.boolean(),
+@@ -11,10 +13,11 @@ export const preferencesSchema = z.object({
+ });
+ 
+ export const measurementSchema = z.object({
+-  method: z.enum(["manual", "photo"]),
++  method: z.enum(["manual", "photo", "ar"]),
+   referencePx: z.tuple([point, point]).optional(),
+   referenceLengthM: z.number().positive().max(20).optional(),
+   outlinePx: z.array(point).min(3).max(40).optional(),
++  outlineM: z.array(floorPoint).min(3).max(40).optional(),
+   areaM2: z.number().positive().max(2000),
+   lengthM: z.number().min(1).max(60),
+   widthM: z.number().min(1).max(60),
+diff --git a/tests/ar.test.ts b/tests/ar.test.ts
+new file mode 100644
+index 0000000..880973e
+--- /dev/null
++++ b/tests/ar.test.ts
+@@ -0,0 +1,75 @@
++import { describe, expect, it } from "vitest";
++import { aimPoint, levelHit, multiply, project, projectSegment } from "@/lib/measure/ar";
++import { measureOutline } from "@/lib/measure/geometry";
++import { measurementSchema } from "@/lib/validation";
++
++const at = (x: number, y: number, z: number, upY = 1) => [1, 0, 0, 0, 0, upY, 0, 0, 0, 0, 1, 0, x, y, z, 1];
++/** Camera at a position, pitched down by `deg` from looking along −z. */
++const camera = (x: number, y: number, z: number, deg: number) => {
++  const c = Math.cos((deg * Math.PI) / 180);
++  const s = Math.sin((deg * Math.PI) / 180);
++  return [1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0, x, y, z, 1];
++};
++
++describe("levelHit", () => {
++  it("accepts a floor below the phone and rejects walls and tables", () => {
++    const cam = camera(0, 0, 0, 45);
++    expect(levelHit(at(1, -1.4, -2), cam)).toEqual({ x: 1, y: -1.4, z: -2 });
++    expect(levelHit(at(1, -1.4, -2, 0), cam)).toBeNull();
++    expect(levelHit(at(1, -0.3, -2), cam)).toBeNull();
++  });
++});
++
++describe("aimPoint", () => {
++  it("needs a detected floor for the first corner", () => {
++    expect(aimPoint(null, camera(0, 0, 0, 45), null)).toBeNull();
++  });
++  it("falls back to the known floor level when the hit is a wall or missing", () => {
++    const p = aimPoint(null, camera(0, 0, 0, 45), -1.5)!;
++    expect(p.x).toBeCloseTo(0);
++    expect(p.y).toBe(-1.5);
++    expect(p.z).toBeCloseTo(-1.5);
++    expect(aimPoint({ x: 0, y: -0.6, z: -1 }, camera(0, 0, 0, 45), -1.5)!.z).toBeCloseTo(-1.5);
++  });
++  it("refuses to aim at the horizon", () => {
++    expect(aimPoint(null, camera(0, 0, 0, 0), -1.5)).toBeNull();
++    expect(aimPoint(null, camera(0, 0, 0, 4), -1.5)).toBeNull();
++  });
++});
++
++describe("projection", () => {
++  const proj = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, -1, 0, 0, -0.1, 0];
++  it("puts a point straight ahead in the centre and hides points behind", () => {
++    const vp = multiply(proj, at(0, 0, 0));
++    expect(project(vp, { x: 0, y: 0, z: -2 }, 400, 800)).toEqual({ x: 200, y: 400 });
++    expect(project(vp, { x: 0, y: 0, z: 2 }, 400, 800)).toBeNull();
++  });
++  it("cuts a line that runs behind the camera", () => {
++    const vp = multiply(proj, at(0, 0, 0));
++    const s = projectSegment(vp, { x: 0, y: -1, z: -2 }, { x: 0, y: -1, z: 2 }, 400, 800)!;
++    expect(s[0]).toEqual({ x: 200, y: 600 });
++    expect(s[1].y).toBeGreaterThan(800);
++    expect(projectSegment(vp, { x: 0, y: 0, z: 1 }, { x: 0, y: 0, z: 2 }, 400, 800)).toBeNull();
++  });
++});
++
++describe("measureOutline", () => {
++  const rotate = (deg: number) => (p: { x: number; y: number }) => {
++    const a = (deg * Math.PI) / 180;
++    return { x: p.x * Math.cos(a) - p.y * Math.sin(a), y: p.x * Math.sin(a) + p.y * Math.cos(a) };
++  };
++  const rect = [{ x: 0, y: 0 }, { x: 6, y: 0 }, { x: 6, y: 2 }, { x: 0, y: 2 }];
++  it.each([0, 17, 45, 90, 133])("gives 6 × 2 m however the space is turned (%i°)", (deg) => {
++    expect(measureOutline(rect.map(rotate(deg)))).toEqual({ areaM2: 12, lengthM: 6, widthM: 2 });
++  });
++  it("rejects crossed and tiny outlines", () => {
++    expect(() => measureOutline([rect[0]!, rect[2]!, rect[1]!, rect[3]!])).toThrow(/cross/);
++    expect(() => measureOutline([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }])).toThrow(/too small/);
++  });
++  it("saves negative scan corners but keeps photo pixels positive", () => {
++    const base = { areaM2: 12, lengthM: 6, widthM: 2 };
++    const pts = rect.map((p) => ({ x: p.x - 3, y: p.y - 4 }));
++    expect(measurementSchema.safeParse({ ...base, method: "ar", outlineM: pts }).success).toBe(true);
++    expect(measurementSchema.safeParse({ ...base, method: "photo", outlinePx: pts }).success).toBe(false);
++  });
++});
+-- 
+2.43.0
+
