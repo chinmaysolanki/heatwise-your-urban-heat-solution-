@@ -100,6 +100,15 @@ export default function Method() {
           </p>
         </Section>
 
+        <Section title="Camera scan">
+          <p>
+            On Android phones with Chrome and Google&apos;s AR support, the phone tracks its own movement and finds the floor
+            through the camera. You mark each corner, and we get its position in metres, so no reference object is needed. The
+            first corner sets the floor level and the rest are placed on it. Dim light, shiny tiles and fast movement make it
+            less accurate. We have not published an error figure for it, so check one side with a tape.
+          </p>
+        </Section>
+
         <Section title="Photo measuring">
           <p>
             Put an object of known size flat on the floor (an A4 sheet is 0.297 m on its long side), take the photo from as

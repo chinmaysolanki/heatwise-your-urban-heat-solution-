@@ -2,9 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Camera, Check, MapPin, Ruler } from "lucide-react";
+import { Camera, Check, MapPin, Ruler, ScanLine } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Choice, Field, Input } from "@/components/ui/Field";
+import { ArMeasure } from "./ArMeasure";
 import { PhotoMeasure } from "./PhotoMeasure";
 import type { Place } from "@/lib/climate/types";
 import type { Side, SpaceType } from "@/lib/engine/types";
@@ -191,7 +192,7 @@ export function ProjectWizard({
   const [v, setV] = useState<WizardValues>(initial);
   const [step, setStep] = useState(0);
   const [errors, setErrors] = useState<Errors>({});
-  const [sizeMode, setSizeMode] = useState<"manual" | "photo">(initial.measurement?.method === "photo" ? "photo" : "manual");
+  const [sizeMode, setSizeMode] = useState<"manual" | "ar" | "photo">(initial.measurement?.method === "photo" ? "photo" : "manual");
   const [photo, setPhoto] = useState<Blob | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -282,8 +283,8 @@ export function ProjectWizard({
   const area = Number(v.lengthM) * Number(v.widthM);
 
   return (
-    <div className="grid gap-10 md:grid-cols-[200px_1fr]">
-      <nav aria-label="Steps" className="md:pt-2">
+    <div className="grid grid-cols-1 gap-10 md:grid-cols-[200px_minmax(0,1fr)]">
+      <nav aria-label="Steps" className="min-w-0 md:pt-2">
         <ol className="flex gap-2 overflow-x-auto md:flex-col md:gap-1">
           {STEPS.map((s, i) => (
             <li key={s}>
@@ -310,7 +311,7 @@ export function ProjectWizard({
       </nav>
 
       <form
-        className="flex max-w-2xl flex-col gap-8"
+        className="flex min-w-0 max-w-2xl flex-col gap-8"
         onSubmit={(e) => {
           e.preventDefault();
           if (step < STEPS.length - 1) go(step + 1);
@@ -366,10 +367,11 @@ export function ProjectWizard({
             ) : null}
 
             <div className="flex flex-col gap-3">
-              <div role="tablist" aria-label="How to measure" className="inline-flex w-fit rounded-md border border-line p-0.5">
+              <div role="tablist" aria-label="How to measure" className="flex w-fit max-w-full flex-wrap rounded-md border border-line p-0.5">
                 {(
                   [
                     ["manual", "Type it", Ruler],
+                    ["ar", "Scan with camera", ScanLine],
                     ["photo", "Measure from a photo", Camera],
                   ] as const
                 ).map(([k, label, Icon]) => (
@@ -387,7 +389,15 @@ export function ProjectWizard({
                 ))}
               </div>
 
-              {sizeMode === "photo" ? (
+              {sizeMode === "ar" ? (
+                <ArMeasure
+                  onUsePhoto={() => setSizeMode("photo")}
+                  onMeasured={(m) => {
+                    setV((s) => ({ ...s, measurement: m, lengthM: String(m.lengthM), widthM: String(m.widthM) }));
+                    setSizeMode("manual");
+                  }}
+                />
+              ) : sizeMode === "photo" ? (
                 <PhotoMeasure
                   onMeasured={(m, blob) => {
                     setV((s) => ({ ...s, measurement: m, lengthM: String(m.lengthM), widthM: String(m.widthM) }));
@@ -421,7 +431,9 @@ export function ProjectWizard({
                     {area > 0 ? (
                       <>
                         <span className="tabular text-ink">{area.toFixed(1)} m²</span>
-                        {v.measurement?.method === "photo" ? " from your photo. Edit the numbers if you have tape measurements." : "."}
+                        {v.measurement?.method === "photo" || v.measurement?.method === "ar"
+                          ? ` from your ${v.measurement.method === "ar" ? "scan" : "photo"}. Edit the numbers if you have tape measurements.`
+                          : "."}
                       </>
                     ) : (
                       "Measure the open floor you can plant on, not the whole building."

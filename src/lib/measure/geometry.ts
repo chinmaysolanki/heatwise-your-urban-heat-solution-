@@ -28,35 +28,58 @@ export function selfIntersects(points: Point[]): boolean {
   return false;
 }
 
-export interface PhotoMeasureResult {
+/**
+ * Longer ÷ shorter side of the smallest rectangle around the outline, at any angle.
+ * The smallest one always shares a direction with an edge between two of the points.
+ */
+export function outlineAspect(points: Point[]): number {
+  let best = { area: Infinity, ratio: 1 };
+  for (let i = 0; i < points.length; i++)
+    for (let j = i + 1; j < points.length; j++) {
+      const len = distance(points[i]!, points[j]!);
+      if (len === 0) continue;
+      const ux = (points[j]!.x - points[i]!.x) / len;
+      const uy = (points[j]!.y - points[i]!.y) / len;
+      const along = points.map((p) => p.x * ux + p.y * uy);
+      const across = points.map((p) => p.y * ux - p.x * uy);
+      const w = Math.max(...along) - Math.min(...along);
+      const h = Math.max(...across) - Math.min(...across);
+      if (w * h > 0 && w * h < best.area) best = { area: w * h, ratio: Math.max(w, h) / Math.min(w, h) };
+    }
+  return best.ratio;
+}
+
+export interface OutlineSize {
   areaM2: number;
-  /** Bounding-box sides in metres, longer first, used for the plan layout. */
+  /** Sides in metres, longer first, used for the plan layout. */
   lengthM: number;
   widthM: number;
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Area of an outline, and a rectangle that keeps that area and the outline's proportions. */
+export function measureOutline(outline: Point[], metresPerUnit = 1): OutlineSize {
+  if (outline.length < 3) throw new RangeError("Mark at least 3 corners");
+  if (selfIntersects(outline)) throw new RangeError("Outline edges cross; mark corners in order around the space");
+  const areaM2 = polygonArea(outline) * metresPerUnit ** 2;
+  if (areaM2 < 0.1) throw new RangeError("That outline is too small; mark the corners of the whole space");
+  const widthM = Math.sqrt(areaM2 / outlineAspect(outline));
+  return { areaM2: r2(areaM2), lengthM: r2(areaM2 / widthM), widthM: r2(widthM) };
+}
+
+export interface PhotoMeasureResult extends OutlineSize {
   metresPerPx: number;
 }
 
 /**
  * Scale from a reference of known length lying flat on the floor, then measure the outline.
  * Assumes a roughly top-down photo; the UI tells the user this and shows ±15 % on the result.
- * The rectangle we plan on keeps the measured area and the outline's aspect ratio.
  */
 export function measureFromPhoto(reference: [Point, Point], referenceLengthM: number, outline: Point[]): PhotoMeasureResult {
   const refPx = distance(reference[0], reference[1]);
   if (refPx < 10) throw new RangeError("Reference line is too short; draw it along the full object");
-  if (referenceLengthM <= 0) throw new RangeError("Reference length must be positive");
-  if (outline.length < 3) throw new RangeError("Mark at least 3 corners");
-  if (selfIntersects(outline)) throw new RangeError("Outline edges cross; mark corners in order around the space");
-
+  if (!(referenceLengthM > 0)) throw new RangeError("Reference length must be positive");
   const metresPerPx = referenceLengthM / refPx;
-  const areaM2 = polygonArea(outline) * metresPerPx ** 2;
-  const xs = outline.map((p) => p.x);
-  const ys = outline.map((p) => p.y);
-  const bw = Math.max(...xs) - Math.min(...xs);
-  const bh = Math.max(...ys) - Math.min(...ys);
-  const ratio = Math.max(bw, bh) / Math.max(1, Math.min(bw, bh));
-  const widthM = Math.sqrt(areaM2 / ratio);
-  const lengthM = areaM2 / widthM;
-  const r2 = (n: number) => Math.round(n * 100) / 100;
-  return { areaM2: r2(areaM2), lengthM: r2(lengthM), widthM: r2(widthM), metresPerPx };
+  return { ...measureOutline(outline, metresPerPx), metresPerPx };
 }
