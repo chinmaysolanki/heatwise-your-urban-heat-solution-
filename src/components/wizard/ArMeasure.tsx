@@ -1,16 +1,28 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Plus, ScanLine, Undo2, X } from "lucide-react";
+import { Check, Plus, ScanLine, Undo2, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { aimPoint, floorDistance, levelHit, multiply, project, projectSegment, type Vec3 } from "@/lib/measure/ar";
-import { measureOutline } from "@/lib/measure/geometry";
-import type { Measurement } from "@/lib/measure/types";
+import { Input } from "@/components/ui/Field";
+import { aimPoint, closeLoop, floorDistance, levelHit, multiply, project, projectSegment, steadyPoint, type Vec3 } from "@/lib/measure/ar";
+import { distance, measureOutline } from "@/lib/measure/geometry";
+import type { Measurement, Point } from "@/lib/measure/types";
 import { getXR, getXRLayer, type XRFrameLike, type XRHitSource, type XRSessionLike } from "@/lib/measure/webxr";
 
 const MAX_CORNERS = 40;
 const MIN_EDGE_M = 0.1;
+/** Corners are only taken from close by, where a small tilt of the phone moves the ring least. */
+const MARK_WITHIN_M = 2.5;
+const READINGS = 30;
+const READING_TIME_MS = 2000;
+/** A bigger gap than this share of the walk means tracking slipped and the scan is not worth correcting. */
+const MAX_CLOSURE = 0.03;
 const RETICLE = Array.from({ length: 24 }, (_, i) => ({ x: 0.07 * Math.cos((i * Math.PI) / 12), z: 0.07 * Math.sin((i * Math.PI) / 12) }));
+
+interface Scan {
+  outline: Point[];
+  closureM: number;
+}
 
 export function ArMeasure({ onMeasured, onUsePhoto }: { onMeasured: (m: Measurement) => void; onUsePhoto: () => void }) {
   const [support, setSupport] = useState<"checking" | "yes" | "no">("checking");
@@ -19,7 +31,11 @@ export function ArMeasure({ onMeasured, onUsePhoto }: { onMeasured: (m: Measurem
   const [corners, setCorners] = useState<Vec3[]>([]);
   const [canMark, setCanMark] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<Measurement | null>(null);
+  const [scan, setScan] = useState<Scan | null>(null);
+  const [phase, setPhase] = useState<"corners" | "closing">("corners");
+  const [reading, setReading] = useState(false);
+  const [side, setSide] = useState(0);
+  const [tape, setTape] = useState("");
 
   const overlayRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -31,7 +47,9 @@ export function ArMeasure({ onMeasured, onUsePhoto }: { onMeasured: (m: Measurem
   const sessionRef = useRef<XRSessionLike | null>(null);
   // Read by the frame loop, which runs outside React.
   const cornersRef = useRef<Vec3[]>([]);
-  const aimRef = useRef<Vec3 | null>(null);
+  const aimRef = useRef<{ point: Vec3; far: boolean } | null>(null);
+  const phaseRef = useRef<"corners" | "closing">("corners");
+  const readingsRef = useRef<{ points: Vec3[]; until: number | null } | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -50,13 +68,20 @@ export function ArMeasure({ onMeasured, onUsePhoto }: { onMeasured: (m: Measurem
     setCorners(next);
   }, []);
 
+  const changePhase = (p: "corners" | "closing") => {
+    phaseRef.current = p;
+    setPhase(p);
+  };
+
   function draw(viewProjection: number[]) {
     const svg = svgRef.current;
     if (!svg) return;
     const w = svg.clientWidth;
     const h = svg.clientHeight;
-    const pts = cornersRef.current;
-    const aim = aimRef.current;
+    const closing = phaseRef.current === "closing";
+    // While re-measuring corner 1 the old marks are hidden, so the user aims at the real corner and not at our dot.
+    const pts = closing ? [] : cornersRef.current;
+    const aim = aimRef.current?.point;
     const seg = (a: Vec3, b: Vec3) => {
       const s = projectSegment(viewProjection, a, b, w, h);
       return s ? `M${s[0].x} ${s[0].y}L${s[1].x} ${s[1].y}` : "";
@@ -75,16 +100,21 @@ export function ArMeasure({ onMeasured, onUsePhoto }: { onMeasured: (m: Measurem
     if (readoutRef.current)
       readoutRef.current.textContent = !aim
         ? "Point at the floor and move the phone slowly"
-        : last
-          ? `${floorDistance(last, aim).toFixed(2)} m from the last corner`
-          : "Floor found. Aim at the first corner";
+        : aimRef.current!.far
+          ? "Too far to be accurate. Step closer to the corner"
+          : closing
+            ? "Go back to corner 1 and aim at the same spot"
+            : last
+              ? `${floorDistance(last, aim).toFixed(2)} m from the last corner`
+              : "Floor found. Aim at the first corner";
   }
 
   async function start() {
     const xr = getXR();
     if (!xr || !overlayRef.current) return;
     setError(null);
-    setResult(null);
+    setScan(null);
+    setTape("");
     setStarting(true);
     let session: XRSessionLike | null = null;
     try {
@@ -96,6 +126,9 @@ export function ArMeasure({ onMeasured, onUsePhoto }: { onMeasured: (m: Measurem
       sessionRef.current = current;
       updateCorners([]);
       aimRef.current = null;
+      readingsRef.current = null;
+      setReading(false);
+      changePhase("corners");
       setCanMark(false);
 
       let ended = false;
@@ -117,11 +150,14 @@ export function ArMeasure({ onMeasured, onUsePhoto }: { onMeasured: (m: Measurem
       // Tracking restarted from a new origin, so earlier corners no longer line up.
       world.addEventListener("reset", () => {
         if (!cornersRef.current.length) return;
+        readingsRef.current = null;
+        setReading(false);
+        changePhase("corners");
         updateCorners([]);
         setError("The phone lost its position. Mark the corners again.");
       });
 
-      const onFrame = (_: number, frame: XRFrameLike) => {
+      const onFrame = (time: number, frame: XRFrameLike) => {
         if (ended) return;
         current.requestAnimationFrame(onFrame);
         // Nothing is rendered in GL: a clear layer lets the camera show through, and the overlay draws the outline.
@@ -142,8 +178,11 @@ export function ArMeasure({ onMeasured, onUsePhoto }: { onMeasured: (m: Measurem
           }
           aim = aimPoint(hit, camera, cornersRef.current[0]?.y ?? null);
         }
-        aimRef.current = aim;
-        setCanMark(aim !== null);
+        const camera = pose?.transform.matrix;
+        const far = aim !== null && camera !== undefined && Math.hypot(aim.x - camera[12]!, aim.z - camera[14]!) > MARK_WITHIN_M;
+        aimRef.current = aim && { point: aim, far };
+        setCanMark(aim !== null && !far);
+        takeReading(time);
         if (view) draw(multiply(view.projectionMatrix, view.transform.inverse.matrix));
       };
       setActive(true);
@@ -160,10 +199,30 @@ export function ArMeasure({ onMeasured, onUsePhoto }: { onMeasured: (m: Measurem
     }
   }
 
-  function mark() {
-    const p = aimRef.current;
+  function startReading() {
+    if (!aimRef.current || aimRef.current.far || readingsRef.current) return;
+    setError(null);
+    setReading(true);
+    readingsRef.current = { points: [], until: null };
+  }
+
+  /** Runs every frame. Collects readings of one corner, then keeps their median if the phone was still. */
+  function takeReading(time: number) {
+    const r = readingsRef.current;
+    if (!r) return;
+    if (aimRef.current && !aimRef.current.far) r.points.push(aimRef.current.point);
+    r.until ??= time + READING_TIME_MS;
+    if (r.points.length < READINGS && time < r.until) return;
+    readingsRef.current = null;
+    setReading(false);
+    const p = steadyPoint(r.points);
+    if (!p) setError("The phone moved. Hold it still on the corner and try again.");
+    else if (phaseRef.current === "closing") finish(p);
+    else addCorner(p);
+  }
+
+  function addCorner(p: Vec3) {
     const pts = cornersRef.current;
-    if (!p || pts.length >= MAX_CORNERS) return;
     const last = pts.at(-1);
     if (last && floorDistance(last, p) < MIN_EDGE_M) {
       setError("That is on top of the last corner. Move to the next one.");
@@ -173,16 +232,47 @@ export function ArMeasure({ onMeasured, onUsePhoto }: { onMeasured: (m: Measurem
     updateCorners([...pts, p]);
   }
 
-  function finish() {
+  function checkOutline() {
     try {
-      const outlineM = cornersRef.current.map((p) => ({ x: p.x, y: p.z }));
-      const r = measureOutline(outlineM);
-      setResult({ method: "ar", outlineM, areaM2: r.areaM2, lengthM: Math.max(1, r.lengthM), widthM: Math.max(1, r.widthM) });
+      measureOutline(cornersRef.current.map((p) => ({ x: p.x, y: p.z })));
       setError(null);
-      void sessionRef.current?.end().catch(() => {});
+      changePhase("closing");
     } catch (err) {
       setError((err as Error).message);
     }
+  }
+
+  function finish(firstAgain: Vec3) {
+    const loop = closeLoop(cornersRef.current, firstAgain);
+    if (loop.closureM > MAX_CLOSURE * loop.perimeterM) {
+      setError(`Corner 1 moved by ${Math.round(loop.closureM * 100)} cm. Aim at the same spot again, or close the camera and rescan.`);
+      return;
+    }
+    const outline = loop.corners.map((p) => ({ x: p.x, y: p.z }));
+    const lengths = outline.map((p, i) => distance(p, outline[(i + 1) % outline.length]!));
+    setSide(lengths.indexOf(Math.max(...lengths)));
+    setScan({ outline, closureM: loop.closureM });
+    setError(null);
+    void sessionRef.current?.end().catch(() => {});
+  }
+
+  const sides = scan ? scan.outline.map((p, i) => distance(p, scan.outline[(i + 1) % scan.outline.length]!)) : [];
+  const tapeM = Number(tape);
+  const scale = tape.trim() && tapeM > 0 ? tapeM / sides[side]! : null;
+  const scaleOk = scale !== null && scale >= 0.9 && scale <= 1.1;
+  let result: Measurement | null = null;
+  if (scan && (scale === null ? !tape.trim() : scaleOk)) {
+    const k = scale ?? 1;
+    const size = measureOutline(scan.outline, k);
+    result = {
+      method: "ar",
+      outlineM: scan.outline.map((p) => ({ x: p.x * k, y: p.y * k })),
+      closureM: Math.round(scan.closureM * 1000) / 1000,
+      ...(scale === null ? {} : { tapeScale: Math.round(scale * 10000) / 10000 }),
+      areaM2: size.areaM2,
+      lengthM: Math.max(1, size.lengthM),
+      widthM: Math.max(1, size.widthM),
+    };
   }
 
   return (
@@ -203,14 +293,15 @@ export function ArMeasure({ onMeasured, onUsePhoto }: { onMeasured: (m: Measurem
           <ol className="list-decimal space-y-1 pl-5 text-sm text-muted">
             <li>Point the phone at the floor and move it slowly until a ring appears.</li>
             <li>Walk to each corner in order, aim the ring at it and tap Mark corner.</li>
-            <li>Tap Done after the last corner.</li>
+            <li>Tap Done, then measure corner 1 once more. This shows and corrects any drift.</li>
+            <li>For the best result, enter the tape length of one side at the end.</li>
           </ol>
           <p className="max-w-[52ch] text-sm text-muted">
             Works best in daylight. Look up from the screen while you walk, and stay back from any open edge.
           </p>
           <Button type="button" onClick={() => void start()} disabled={support !== "yes" || starting || active}>
             <ScanLine className="h-4 w-4" aria-hidden />
-            {starting ? "Opening camera…" : result ? "Scan again" : "Open camera and scan"}
+            {starting ? "Opening camera…" : scan ? "Scan again" : "Open camera and scan"}
           </Button>
         </div>
       )}
@@ -221,18 +312,61 @@ export function ArMeasure({ onMeasured, onUsePhoto }: { onMeasured: (m: Measurem
         </p>
       ) : null}
 
-      {result && !active ? (
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-md border border-cool/40 bg-cool/5 px-4 py-3">
-          <p className="text-sm">
-            About <span className="font-medium tabular">{result.areaM2.toFixed(1)} m²</span>, planned as{" "}
-            <span className="tabular">
-              {result.lengthM} m × {result.widthM} m
-            </span>
-            . Check one side with a tape.
-          </p>
-          <Button type="button" onClick={() => onMeasured(result)}>
-            Use these measurements
-          </Button>
+      {scan && !active ? (
+        <div className="flex flex-col gap-4 rounded-md border border-cool/40 bg-cool/5 px-4 py-4">
+          <div className="text-sm">
+            <p>
+              Corner 1 came back within <span className="tabular">{(scan.closureM * 100).toFixed(1)} cm</span>. That gap is already
+              corrected.
+            </p>
+            <ul className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-muted sm:grid-cols-3">
+              {sides.map((len, i) => (
+                <li key={i} className="tabular">
+                  Side {i + 1}: {(len * (scaleOk ? scale : 1)).toFixed(2)} m
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="tapeLen" className="text-sm font-medium">
+              Tape length of side {side + 1}, corner {side + 1} to {((side + 1) % sides.length) + 1} (m)
+            </label>
+            <div className="w-40">
+              <Input
+                id="tapeLen"
+                inputMode="decimal"
+                value={tape}
+                placeholder={sides[side]?.toFixed(2)}
+                onChange={(e) => setTape(e.target.value)}
+                aria-invalid={Boolean(tape.trim()) && !scaleOk}
+              />
+            </div>
+            {tape.trim() && !scaleOk ? (
+              <p role="alert" className="text-sm text-danger">
+                This is more than 10 % away from the scan. Check the tape and the side, or scan again.
+              </p>
+            ) : (
+              <p className="text-sm text-muted">
+                {scaleOk
+                  ? `The scan was ${Math.abs((1 / scale - 1) * 100).toFixed(1)} % ${scale < 1 ? "long" : "short"} on this side. All sides are corrected.`
+                  : "Optional, but it removes most of the remaining error. Without it, treat the size as an estimate."}
+              </p>
+            )}
+          </div>
+          {result ? (
+            <div className="flex flex-wrap items-center justify-between gap-4 border-t border-line pt-4">
+              <p className="text-sm">
+                {scaleOk ? "" : "About "}
+                <span className="font-medium tabular">{result.areaM2.toFixed(1)} m²</span>, planned as{" "}
+                <span className="tabular">
+                  {result.lengthM} m × {result.widthM} m
+                </span>
+              </p>
+              <Button type="button" onClick={() => onMeasured(result)}>
+                Use these measurements
+              </Button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -263,17 +397,42 @@ export function ArMeasure({ onMeasured, onUsePhoto }: { onMeasured: (m: Measurem
           </button>
         </div>
         <div className="relative flex items-center justify-center gap-3 bg-night/85 p-4 pb-8">
-          <Button type="button" variant="ghost" className="h-12" disabled={!corners.length} onClick={() => updateCorners(corners.slice(0, -1))}>
-            <Undo2 className="h-4 w-4" aria-hidden />
-            Undo
-          </Button>
-          <Button type="button" className="h-12 px-5" disabled={!canMark || corners.length >= MAX_CORNERS} onClick={mark}>
-            <Plus className="h-4 w-4" aria-hidden />
-            Mark corner {corners.length + 1}
-          </Button>
-          <Button type="button" variant="secondary" className="h-12" disabled={corners.length < 3} onClick={finish}>
-            Done
-          </Button>
+          {phase === "corners" ? (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-12"
+                disabled={!corners.length || reading}
+                onClick={() => updateCorners(corners.slice(0, -1))}
+              >
+                <Undo2 className="h-4 w-4" aria-hidden />
+                Undo
+              </Button>
+              <Button
+                type="button"
+                className="h-12 px-5"
+                disabled={!canMark || reading || corners.length >= MAX_CORNERS}
+                onClick={startReading}
+              >
+                <Plus className="h-4 w-4" aria-hidden />
+                {reading ? "Hold still…" : `Mark corner ${corners.length + 1}`}
+              </Button>
+              <Button type="button" variant="secondary" className="h-12" disabled={corners.length < 3 || reading} onClick={checkOutline}>
+                Done
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button type="button" variant="ghost" className="h-12" disabled={reading} onClick={() => changePhase("corners")}>
+                Back
+              </Button>
+              <Button type="button" className="h-12 px-5" disabled={!canMark || reading} onClick={startReading}>
+                <Check className="h-4 w-4" aria-hidden />
+                {reading ? "Hold still…" : "Measure corner 1 again"}
+              </Button>
+            </>
+          )}
         </div>
       </div>
     </div>

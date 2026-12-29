@@ -7,17 +7,18 @@ test.use({ viewport: { width: 390, height: 844 } });
 test("camera scan measures a turned 4 × 3 m space and saves it", async ({ page }) => {
   // A stand-in for the phone's AR system. The camera sits 1.5 m above the floor, looking straight down at (cam.x, cam.z).
   await page.addInitScript(() => {
-    const cam = { x: 0, z: 0, floor: true };
+    const cam = { x: 0, z: 0, floor: true, shake: 0 };
     const matrix = (x: number, y: number, z: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
     const down = () => [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, cam.x, 0, cam.z, 1];
     const downInverse = () => [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, -cam.x, cam.z, 0, 1];
     const proj = [2, 0, 0, 0, 0, 0.92, 0, 0, 0, 0, -1, -1, 0, 0, -0.1, 0];
     const frame = {
-      getViewerPose: () => ({
+      getViewerPose: () => ({ 
         transform: { matrix: down(), inverse: { matrix: downInverse() } },
         views: [{ projectionMatrix: proj, transform: { matrix: down(), inverse: { matrix: downInverse() } } }],
       }),
-      getHitTestResults: () => (cam.floor ? [{ getPose: () => ({ transform: { matrix: matrix(cam.x, -1.5, cam.z) } }) }] : []),
+      getHitTestResults: () =>
+        cam.floor ? [{ getPose: () => ({ transform: { matrix: matrix(cam.x + (Math.random() - 0.5) * cam.shake, -1.5, cam.z) } }) }] : [],
     };
     class Session extends EventTarget {
       ended = false;
@@ -54,35 +55,55 @@ test("camera scan measures a turned 4 × 3 m space and saves it", async ({ page 
   await expect(overlay.getByText("Floor found")).toBeVisible();
   await expect(overlay.getByRole("button", { name: "Done" })).toBeDisabled();
 
-  const aimAt = (x: number, z: number, floor = true) =>
-    page.evaluate(([x, z, floor]) => Object.assign((window as unknown as { __cam: object }).__cam, { x, z, floor }), [x, z, floor] as const);
-  // 4 × 3 m rectangle turned by 30°. The third corner has no detected surface and uses the known floor level.
+  const set = (v: object) => page.evaluate((v) => Object.assign((window as unknown as { __cam: object }).__cam, v), v);
+  const mark = (n: number) => overlay.getByRole("button", { name: `Mark corner ${n}` });
+
+  // A shaking phone is refused.
+  await set({ shake: 0.4 });
+  await mark(1).click();
+  await expect(overlay.getByText(/The phone moved/)).toBeVisible();
+  await set({ shake: 0.01 });
+
+  // The phone reads 2 % long. A real 4 × 3 m rectangle turned by 30°; the third corner has no detected surface.
   const a = Math.PI / 6;
-  const pts = [[0, 0], [4, 0], [4, 3], [0, 3]].map(([x, y]) => [x! * Math.cos(a) - y! * Math.sin(a), x! * Math.sin(a) + y! * Math.cos(a)] as const);
+  const pts = [[0, 0], [4.08, 0], [4.08, 3.06], [0, 3.06]].map(
+    ([x, y]) => [x! * Math.cos(a) - y! * Math.sin(a), x! * Math.sin(a) + y! * Math.cos(a)] as const,
+  );
   for (const [i, [x, z]] of pts.entries()) {
-    await aimAt(x, z, i !== 2);
-    if (i > 0) await expect(overlay.getByText(`${i % 2 ? "4.00" : "3.00"} m from the last corner`)).toBeVisible();
-    await overlay.getByRole("button", { name: `Mark corner ${i + 1}` }).click();
+    await set({ x, z, floor: i !== 2 });
+    if (i > 0) await expect(overlay.getByText(i % 2 ? /4\.0[789] m from the last/ : /3\.0[567] m from the last/)).toBeVisible();
+    await mark(i + 1).click();
+    await expect(mark(i + 2)).toBeVisible();
   }
-  await overlay.getByRole("button", { name: /Mark corner/ }).click();
+  await mark(5).click();
   await expect(overlay.getByText(/on top of the last corner/)).toBeVisible();
-  await aimAt(pts[3]![0] + 0.4, pts[3]![1] - 0.3);
+  await set({ x: pts[3]![0] + 0.4, z: pts[3]![1] - 0.3 });
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/overlay.png` });
-  await overlay.getByRole("button", { name: "Undo" }).click();
-  await aimAt(pts[3]![0], pts[3]![1]);
-  await expect(overlay.getByText("4.00 m from the last corner")).toBeVisible();
-  await overlay.getByRole("button", { name: "Mark corner 4" }).click();
   await overlay.getByRole("button", { name: "Done" }).click();
 
+  // Coming back to corner 1: far off is refused, close is corrected.
+  const again = overlay.getByRole("button", { name: "Measure corner 1 again" });
+  await set({ x: 1, z: 0 });
+  await again.click();
+  await expect(overlay.getByText(/Corner 1 moved by \d+ cm/)).toBeVisible();
+  await set({ x: 0.03, z: 0 });
+  await again.click();
+
   await expect(overlay).toBeHidden();
-  await expect(page.getByText("12.0 m²")).toBeVisible();
-  await expect(page.getByText("4 m × 3 m")).toBeVisible();
+  await expect(page.getByText(/came back within [23]\.\d cm/)).toBeVisible();
+  const tape = page.getByLabel(/Tape length of side/);
+  await tape.fill("6");
+  await expect(page.getByText(/more than 10 % away/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use these measurements" })).toHaveCount(0);
+  await tape.fill("4");
+  await expect(page.getByText(/The scan was \d\.\d % long/)).toBeVisible();
   // The step must fit a phone screen without sideways scrolling.
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/result.png`, fullPage: true });
   await page.getByRole("button", { name: "Use these measurements" }).click();
-  await expect(page.getByLabel("Length (m)")).toHaveValue("4");
-  await expect(page.getByLabel("Width (m)")).toHaveValue("3");
+  // Within 3 cm of the real 4 × 3 m.
+  expect(Math.abs(Number(await page.getByLabel("Length (m)").inputValue()) - 4)).toBeLessThan(0.03);
+  expect(Math.abs(Number(await page.getByLabel("Width (m)").inputValue()) - 3)).toBeLessThan(0.03);
   await expect(page.getByText(/from your scan/)).toBeVisible();
 
   await page.getByRole("button", { name: "Continue" }).click();

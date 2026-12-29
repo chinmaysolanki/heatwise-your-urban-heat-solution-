@@ -77,3 +77,39 @@ export function projectSegment(viewProjection: Mat4, a: Vec3, b: Vec3, width: nu
   else if (cb[2] < NEAR_W) cb = cut(cb, ca);
   return [toScreen(ca, width, height), toScreen(cb, width, height)] as const;
 }
+
+/** Readings may wander this much before we ask the user to hold still. */
+const STEADY_M = 0.02;
+const MIN_READINGS = 10;
+
+const median = (v: number[]) => {
+  const s = [...v].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
+};
+
+/** Median of many readings of one corner, or null when there are too few or the phone moved. */
+export function steadyPoint(readings: Vec3[]): Vec3 | null {
+  if (readings.length < MIN_READINGS) return null;
+  const centre = { x: median(readings.map((p) => p.x)), y: median(readings.map((p) => p.y)), z: median(readings.map((p) => p.z)) };
+  const off = readings.map((p) => floorDistance(p, centre)).sort((a, b) => a - b);
+  return off[Math.floor(off.length * 0.8)]! <= STEADY_M ? centre : null;
+}
+
+/**
+ * Closes a traverse the way surveyors do (compass rule). Measuring corner 1 a second time shows how far
+ * tracking drifted on the way round; each corner takes a share of that gap by distance walked.
+ */
+export function closeLoop(corners: Vec3[], firstAgain: Vec3): { corners: Vec3[]; closureM: number; perimeterM: number } {
+  const ring = [...corners, firstAgain];
+  const walked = [0];
+  for (let i = 1; i < ring.length; i++) walked.push(walked[i - 1]! + floorDistance(ring[i - 1]!, ring[i]!));
+  const perimeterM = walked.at(-1)!;
+  const ex = firstAgain.x - corners[0]!.x;
+  const ez = firstAgain.z - corners[0]!.z;
+  return {
+    corners: corners.map((p, i) => ({ x: p.x - (ex * walked[i]!) / perimeterM, y: p.y, z: p.z - (ez * walked[i]!) / perimeterM })),
+    closureM: Math.hypot(ex, ez),
+    perimeterM,
+  };
+}

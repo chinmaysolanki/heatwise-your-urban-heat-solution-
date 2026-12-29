@@ -103,9 +103,11 @@ export default function Method() {
         <Section title="Camera scan">
           <p>
             On Android phones with Chrome and Google&apos;s AR support, the phone tracks its own movement and finds the floor
-            through the camera. You mark each corner, and we get its position in metres, so no reference object is needed. The
-            first corner sets the floor level and the rest are placed on it. Dim light, shiny tiles and fast movement make it
-            less accurate. We have not published an error figure for it, so check one side with a tape.
+            through the camera. Each corner is the median of about 30 readings, taken from within 2.5 m, and is refused if the
+            phone moves. At the end you measure corner 1 again. The gap shows how far tracking drifted, and we spread it over
+            the corners with the compass rule that surveyors use. If the gap is over 3 % of the distance walked, we ask for a
+            new scan. You can then enter the tape length of one side, which corrects the scale of every side. A phone scan is
+            still not a survey: use a tape or laser meter for anything you will cut or build to size.
           </p>
         </Section>
 

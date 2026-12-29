@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aimPoint, levelHit, multiply, project, projectSegment } from "@/lib/measure/ar";
+import { aimPoint, closeLoop, floorDistance, levelHit, multiply, project, projectSegment, steadyPoint } from "@/lib/measure/ar";
 import { measureOutline } from "@/lib/measure/geometry";
 import { measurementSchema } from "@/lib/validation";
 
@@ -71,5 +71,34 @@ describe("measureOutline", () => {
     const pts = rect.map((p) => ({ x: p.x - 3, y: p.y - 4 }));
     expect(measurementSchema.safeParse({ ...base, method: "ar", outlineM: pts }).success).toBe(true);
     expect(measurementSchema.safeParse({ ...base, method: "photo", outlinePx: pts }).success).toBe(false);
+  });
+});
+
+describe("steadyPoint", () => {
+  const jitter = (i: number, amp: number) => ({ x: 2 + amp * Math.sin(i * 7), y: -1.5, z: -1 + amp * Math.cos(i * 5) });
+  it("averages out jitter and ignores a few wild readings", () => {
+    const r = Array.from({ length: 30 }, (_, i) => (i % 10 === 0 ? { x: 9, y: -1.5, z: 9 } : jitter(i, 0.01)));
+    expect(floorDistance(steadyPoint(r)!, { x: 2, y: 0, z: -1 })).toBeLessThan(0.01);
+  });
+  it("refuses a moving phone or too few readings", () => {
+    expect(steadyPoint(Array.from({ length: 30 }, (_, i) => ({ x: i * 0.02, y: 0, z: 0 })))).toBeNull();
+    expect(steadyPoint(Array.from({ length: 5 }, (_, i) => jitter(i, 0)))).toBeNull();
+  });
+});
+
+describe("closeLoop", () => {
+  const square = [[0, 0], [5, 0], [5, 5], [0, 5]].map(([x, z]) => ({ x: x!, y: 0, z: z! }));
+  it("leaves a perfect loop alone", () => {
+    const r = closeLoop(square, square[0]!);
+    expect(r.closureM).toBe(0);
+    expect(r.perimeterM).toBe(20);
+    expect(r.corners).toEqual(square);
+  });
+  it("removes drift that grows with the distance walked", () => {
+    const drift = 0.01;
+    const drifted = square.map((p, i) => ({ ...p, x: p.x + drift * 5 * i }));
+    const r = closeLoop(drifted, { x: drift * 20, y: 0, z: 0 });
+    expect(r.closureM).toBeCloseTo(0.2);
+    r.corners.forEach((p, i) => expect(floorDistance(p, square[i]!)).toBeLessThan(0.005));
   });
 });

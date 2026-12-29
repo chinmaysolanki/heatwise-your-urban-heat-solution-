@@ -18,6 +18,8 @@ export const measurementSchema = z.object({
   referenceLengthM: z.number().positive().max(20).optional(),
   outlinePx: z.array(point).min(3).max(40).optional(),
   outlineM: z.array(floorPoint).min(3).max(40).optional(),
+  closureM: z.number().min(0).max(20).optional(),
+  tapeScale: z.number().min(0.9).max(1.1).optional(),
   areaM2: z.number().positive().max(2000),
   lengthM: z.number().min(1).max(60),
   widthM: z.number().min(1).max(60),
