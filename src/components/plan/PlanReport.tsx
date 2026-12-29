@@ -4,7 +4,9 @@ import type { ClimateSummary } from "@/lib/climate/types";
 import type { GardenPlan, Role, Side, SpaceType } from "@/lib/engine/types";
 import { inr, MONTHS_LONG, range, roleLabel, spaceLabel } from "@/lib/format";
 import { ClimateChart } from "./ClimateChart";
-import { PlanView, ROLE_COLOR } from "./PlanView";
+import { HeatGauge } from "./HeatGauge";
+import { PlanStage } from "./PlanStage";
+import { ROLE_COLOR } from "./PlanView";
 
 export interface ReportProject {
   name: string;
@@ -25,7 +27,7 @@ function Stat({ label, value, note, tone }: { label: string; value: string; note
   return (
     <div className="flex flex-col gap-1 border-t border-line pt-3">
       <dt className="text-sm text-muted">{label}</dt>
-      <dd className={`font-display text-2xl font-semibold tabular ${tone === "cool" ? "text-cool" : tone === "warn" ? "text-warn" : ""}`}>
+      <dd className={`readout text-2xl ${tone === "cool" ? "text-cool" : tone === "warn" ? "text-warn" : ""}`}>
         {value}
       </dd>
       {note ? <dd className="text-sm text-faint">{note}</dd> : null}
@@ -44,9 +46,10 @@ export function PlanReport({ project: p }: { project: ReportProject }) {
   return (
     <div className="flex flex-col gap-14">
       <section aria-labelledby="estimate" className="flex flex-col gap-6">
-        <h2 id="estimate" className="text-xl">
+        <h2 id="estimate" className="text-2xl">
           What this plan does
         </h2>
+        {c.surfaceDropC[1] > 0 ? <HeatGauge airC={climate.hottestMonthMaxC} sunHours={p.sunHours} dropC={c.surfaceDropC} /> : null}
         <dl className="grid grid-cols-2 gap-x-6 gap-y-6 md:grid-cols-4">
           <Stat
             label="Floor surface, cooler at peak"
@@ -105,18 +108,26 @@ export function PlanReport({ project: p }: { project: ReportProject }) {
 
       <section aria-labelledby="layout" className="flex flex-col gap-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="layout" className="text-xl">
+          <h2 id="layout" className="text-2xl">
             Layout
           </h2>
           <p className="text-sm text-muted tabular">
             {pots} pots on {p.areaM2.toFixed(1)} m², adding {plan.loadKgPerM2} kg/m² when watered
           </p>
         </div>
-        <PlanView plan={plan} lengthM={p.lengthM} widthM={p.widthM} sunSide={p.preferences.sunSide} />
+        <PlanStage
+          plan={plan}
+          lengthM={p.lengthM}
+          widthM={p.widthM}
+          spaceType={p.spaceType}
+          sunSide={p.preferences.sunSide}
+          airC={climate.hottestMonthMaxC}
+          sunHours={p.sunHours}
+        />
       </section>
 
       <section aria-labelledby="plants" className="flex flex-col gap-6">
-        <h2 id="plants" className="text-xl">
+        <h2 id="plants" className="text-2xl">
           Plants and why
         </h2>
         {plan.items.length === 0 ? (
@@ -163,7 +174,7 @@ export function PlanReport({ project: p }: { project: ReportProject }) {
 
       <section aria-labelledby="costs" className="grid gap-10 md:grid-cols-2">
         <div className="flex flex-col gap-4">
-          <h2 id="costs" className="text-xl">
+          <h2 id="costs" className="text-2xl">
             Cost breakdown
           </h2>
           <table className="w-full text-sm">
@@ -185,7 +196,7 @@ export function PlanReport({ project: p }: { project: ReportProject }) {
           <p className="text-sm text-faint">Typical city nursery prices. An installer quote will be exact.</p>
         </div>
         <div className="flex flex-col gap-4">
-          <h2 className="text-xl">Climate in {p.placeName.split(",")[0]}</h2>
+          <h2 className="text-2xl">Climate in {p.placeName.split(",")[0]}</h2>
           <ClimateChart climate={climate} />
           <p className="text-sm text-muted">
             Hottest month is {MONTHS_LONG[climate.hottestMonth - 1]} at {climate.hottestMonthMaxC} °C on average.{" "}

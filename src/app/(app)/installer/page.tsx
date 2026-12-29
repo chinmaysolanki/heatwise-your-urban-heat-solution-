@@ -15,7 +15,7 @@ export default async function InstallerInbox() {
   return (
     <div className="flex flex-col gap-8">
       <div>
-        <h1 className="text-3xl">Quote requests</h1>
+        <h1 className="text-4xl">Quote requests</h1>
         <p className="mt-1 text-muted">
           Homeowners who want their plan installed. Their phone number shows once you send a quote.
         </p>

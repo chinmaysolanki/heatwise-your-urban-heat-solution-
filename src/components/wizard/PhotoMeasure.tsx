@@ -147,14 +147,14 @@ export function PhotoMeasure({
               {outline.length > 0 ? (
                 <polygon
                   points={outline.map((p) => `${p.x},${p.y}`).join(" ")}
-                  fill="#7fd1e8"
+                  fill="#6fe0ff"
                   fillOpacity={stage === "done" ? 0.25 : 0.12}
-                  stroke="#7fd1e8"
+                  stroke="#6fe0ff"
                   strokeWidth={stroke}
                 />
               ) : null}
               {outline.map((p, i) => (
-                <circle key={i} cx={p.x} cy={p.y} r={stroke * 3} fill="#7fd1e8" />
+                <circle key={i} cx={p.x} cy={p.y} r={stroke * 3} fill="#6fe0ff" />
               ))}
               {ref.length === 2 ? (
                 <line x1={ref[0]!.x} y1={ref[0]!.y} x2={ref[1]!.x} y2={ref[1]!.y} stroke="#ffc457" strokeWidth={stroke * 1.5} />

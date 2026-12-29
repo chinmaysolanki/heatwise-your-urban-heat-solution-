@@ -373,8 +373,8 @@ export function ArMeasure({ onMeasured, onUsePhoto }: { onMeasured: (m: Measurem
       {/* The browser shows this element over the camera, so it must exist before the session starts. */}
       <div ref={overlayRef} className={active ? "fixed inset-0 z-50 flex flex-col justify-between" : "hidden"} data-testid="ar-overlay">
         <svg ref={svgRef} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden>
-          <path ref={linesRef} fill="none" stroke="#7fd1e8" strokeWidth={4} strokeLinecap="round" />
-          <path ref={liveRef} fill="none" stroke="#7fd1e8" strokeWidth={3} strokeDasharray="8 8" strokeOpacity={0.8} />
+          <path ref={linesRef} fill="none" stroke="#6fe0ff" strokeWidth={4} strokeLinecap="round" />
+          <path ref={liveRef} fill="none" stroke="#6fe0ff" strokeWidth={3} strokeDasharray="8 8" strokeOpacity={0.8} />
           <path ref={dotsRef} fill="none" stroke="#ffc457" strokeWidth={16} strokeLinecap="round" />
           <path ref={reticleRef} fill="#ffc457" fillOpacity={0.25} stroke="#ffc457" strokeWidth={3} />
         </svg>
