@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { SiteFooter, SiteHeader } from "@/components/SiteHeader";
-import { ThermalRoof } from "@/components/marketing/ThermalRoof";
-import { PlanView } from "@/components/plan/PlanView";
+import { ThermalTwin } from "@/components/marketing/ThermalTwin";
+import { PlanStage } from "@/components/plan/PlanStage";
 import { ButtonLink } from "@/components/ui/Button";
 import { inr, range, roleLabel } from "@/lib/format";
-import { SAMPLE_INPUT, samplePlan } from "@/lib/sample";
+import { SAMPLE_CLIMATE, SAMPLE_INPUT, samplePlan } from "@/lib/sample";
 
 const STEPS = [
   {
@@ -13,7 +13,7 @@ const STEPS = [
   },
   {
     title: "Size the space",
-    body: "Type length and width, or mark the outline on a photo with an A4 sheet in frame for scale.",
+    body: "Scan it with your phone camera on Android, mark it on a photo next to an A4 sheet, or type the size.",
   },
   {
     title: "Get a plan you can check",
@@ -33,9 +33,9 @@ export default function Home() {
     <>
       <SiteHeader />
       <main>
-        <section className="mx-auto grid max-w-6xl gap-12 px-5 pb-20 pt-14 md:grid-cols-[1fr_1.05fr] md:items-center md:pt-20">
+        <section className="mx-auto grid max-w-7xl gap-10 px-5 pb-20 pt-12 lg:grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)] lg:items-center lg:pt-14">
           <div className="flex flex-col gap-6">
-            <h1 className="text-[2.6rem] sm:text-6xl">
+            <h1 className="text-[2.5rem] sm:text-6xl">
               Your roof hits 60 °C in May. Under plants, it stays near 44.
             </h1>
             <p className="max-w-[52ch] text-lg text-muted">
@@ -52,16 +52,16 @@ export default function Home() {
             </div>
             <p className="text-sm text-faint">Free. Takes about three minutes.</p>
           </div>
-          <ThermalRoof />
+          <ThermalTwin />
         </section>
 
         <section className="border-y border-line/60 bg-surface/40">
-          <div className="mx-auto max-w-6xl px-5 py-20">
-            <h2 className="mb-10 text-3xl">How it works</h2>
+          <div className="mx-auto max-w-7xl px-5 py-20">
+            <h2 className="mb-10 text-4xl">How it works</h2>
             <ol className="grid gap-10 md:grid-cols-4">
               {STEPS.map((s, i) => (
                 <li key={s.title} className="flex flex-col gap-2">
-                  <span className="font-display text-sm text-faint tabular">Step {i + 1}</span>
+                  <span className="readout text-3xl text-warn">{i + 1}</span>
                   <h3 className="text-lg">{s.title}</h3>
                   <p className="text-muted">{s.body}</p>
                 </li>
@@ -70,35 +70,43 @@ export default function Home() {
           </div>
         </section>
 
-        <section id="example" className="mx-auto max-w-6xl scroll-mt-10 px-5 py-20">
+        <section id="example" className="mx-auto max-w-7xl scroll-mt-10 px-5 py-20">
           <div className="mb-10 flex max-w-[64ch] flex-col gap-3">
-            <h2 className="text-3xl">An example: a 9 m × 6 m roof in New Delhi</h2>
+            <h2 className="text-4xl">An example: a 9 m × 6 m roof in New Delhi</h2>
             <p className="text-muted">
               Top floor, 8 hours of sun, afternoon sun from the west, a tap nearby, {inr(SAMPLE_INPUT.budgetInr)} budget, wants
               food and low upkeep. This is the engine&apos;s real output.
             </p>
           </div>
-          <div className="grid gap-10 md:grid-cols-[1.3fr_1fr]">
-            <PlanView plan={plan} lengthM={SAMPLE_INPUT.lengthM} widthM={SAMPLE_INPUT.widthM} sunSide="west" />
+          <div className="grid gap-10 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+            <PlanStage
+              plan={plan}
+              lengthM={SAMPLE_INPUT.lengthM}
+              widthM={SAMPLE_INPUT.widthM}
+              spaceType={SAMPLE_INPUT.spaceType}
+              sunSide="west"
+              airC={SAMPLE_CLIMATE.hottestMonthMaxC}
+              sunHours={SAMPLE_INPUT.sunHours}
+            />
             <div className="flex flex-col gap-6">
               <dl className="grid grid-cols-2 gap-5">
                 <div className="border-t border-line pt-3">
                   <dt className="text-sm text-muted">Floor surface, cooler</dt>
-                  <dd className="font-display text-2xl font-semibold text-cool tabular">{range(plan.cooling.surfaceDropC, " °C")}</dd>
+                  <dd className="readout text-2xl text-cool">{range(plan.cooling.surfaceDropC, " °C")}</dd>
                 </div>
                 <div className="border-t border-line pt-3">
                   <dt className="text-sm text-muted">Room below, cooler</dt>
-                  <dd className="font-display text-2xl font-semibold text-cool tabular">
+                  <dd className="readout text-2xl text-cool">
                     {range(plan.cooling.indoorDropC ?? [0, 0], " °C")}
                   </dd>
                 </div>
                 <div className="border-t border-line pt-3">
                   <dt className="text-sm text-muted">Setup cost</dt>
-                  <dd className="font-display text-2xl font-semibold tabular">{inr(plan.totalCostInr)}</dd>
+                  <dd className="readout text-2xl">{inr(plan.totalCostInr)}</dd>
                 </div>
                 <div className="border-t border-line pt-3">
                   <dt className="text-sm text-muted">AC saved a year</dt>
-                  <dd className="font-display text-2xl font-semibold tabular">
+                  <dd className="readout text-2xl">
                     {range(plan.cooling.acKwhSavedPerYear ?? [0, 0])} kWh
                   </dd>
                 </div>
@@ -120,8 +128,8 @@ export default function Home() {
           </div>
         </section>
 
-        <section className="mx-auto max-w-6xl px-5">
-          <div className="flex flex-col items-start gap-5 rounded-lg border border-line bg-surface px-8 py-10 md:flex-row md:items-center md:justify-between">
+        <section className="mx-auto max-w-7xl px-5">
+          <div className="flex flex-col items-start gap-5 bg-surface px-8 py-10 md:flex-row md:items-center md:justify-between">
             <div>
               <h2 className="text-2xl">Start with your own space</h2>
               <p className="mt-2 text-muted">Saved to your account so you can change the budget or plants later.</p>

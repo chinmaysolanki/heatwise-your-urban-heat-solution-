@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Camera, Check, MapPin, Ruler, ScanLine } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Choice, Field, Input } from "@/components/ui/Field";
+import { SpaceTwin } from "@/components/plan/SpaceTwin";
 import { ArMeasure } from "./ArMeasure";
 import { PhotoMeasure } from "./PhotoMeasure";
 import type { Place } from "@/lib/climate/types";
@@ -51,6 +52,8 @@ export const EMPTY: WizardValues = {
 
 const STEPS = ["Place", "Space", "Sun and water", "Goals and budget"] as const;
 const DRAFT_KEY = "heatwise:new-project-draft";
+
+const NO_PLANTS: never[] = [];
 
 type Errors = Partial<Record<string, string>>;
 
@@ -281,29 +284,26 @@ export function ProjectWizard({
   }
 
   const area = Number(v.lengthM) * Number(v.widthM);
+  const okSize = (s: string) => Number(s) >= 1 && Number(s) <= 60;
+  const sized = okSize(v.lengthM) && okSize(v.widthM);
 
   return (
-    <div className="grid grid-cols-1 gap-10 md:grid-cols-[200px_minmax(0,1fr)]">
-      <nav aria-label="Steps" className="min-w-0 md:pt-2">
-        <ol className="flex gap-2 overflow-x-auto md:flex-col md:gap-1">
+    <div className="grid grid-cols-1 gap-x-14 gap-y-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)]">
+      <nav aria-label="Steps" className="min-w-0 lg:col-span-2">
+        <ol className="grid grid-cols-4 gap-1.5">
           {STEPS.map((s, i) => (
             <li key={s}>
               <button
                 type="button"
                 onClick={() => go(i)}
                 aria-current={i === step ? "step" : undefined}
-                className={`flex w-full items-center gap-3 whitespace-nowrap rounded-md px-3 py-2 text-left text-sm ${
-                  i === step ? "bg-raised text-ink" : i < step ? "text-muted hover:text-ink" : "text-faint hover:text-muted"
+                className={`flex h-full w-full flex-col gap-2 border-t-[3px] pt-2.5 text-left text-xs sm:text-sm ${
+                  i === step ? "border-hot font-medium text-ink" : i < step ? "border-cool text-muted hover:text-ink" : "border-line text-faint hover:text-muted"
                 }`}
               >
-                <span
-                  className={`grid h-5 w-5 place-items-center rounded-full border text-xs tabular ${
-                    i < step ? "border-cool bg-cool text-night" : i === step ? "border-ink" : "border-line-strong"
-                  }`}
-                >
-                  {i < step ? <Check className="h-3 w-3" aria-hidden /> : i + 1}
+                <span>
+                  {i + 1}. {s}
                 </span>
-                {s}
               </button>
             </li>
           ))}
@@ -318,7 +318,7 @@ export function ProjectWizard({
           else void submit();
         }}
       >
-        <h2 ref={headingRef} tabIndex={-1} className="text-2xl outline-none">
+        <h2 ref={headingRef} tabIndex={-1} className="text-3xl outline-none">
           {["Where is the space?", "How big is it?", "How much sun and water does it get?", "What do you want from it?"][step]}
         </h2>
 
@@ -367,7 +367,7 @@ export function ProjectWizard({
             ) : null}
 
             <div className="flex flex-col gap-3">
-              <div role="tablist" aria-label="How to measure" className="flex w-fit max-w-full flex-wrap rounded-md border border-line p-0.5">
+              <div role="tablist" aria-label="How to measure" className="flex w-fit max-w-full flex-wrap gap-1">
                 {(
                   [
                     ["manual", "Type it", Ruler],
@@ -381,7 +381,7 @@ export function ProjectWizard({
                     role="tab"
                     aria-selected={sizeMode === k}
                     onClick={() => setSizeMode(k)}
-                    className={`inline-flex items-center gap-2 rounded px-3 py-1.5 text-sm ${sizeMode === k ? "bg-raised text-ink" : "text-muted hover:text-ink"}`}
+                    className={`inline-flex items-center gap-2 border-b-2 px-3 py-2 text-sm font-medium ${sizeMode === k ? "border-hot text-ink" : "border-transparent text-muted hover:text-ink"}`}
                   >
                     <Icon className="h-4 w-4" aria-hidden />
                     {label}
@@ -543,6 +543,7 @@ export function ProjectWizard({
           </p>
         ) : null}
 
+        {busy ? <div className="thermal-busy" aria-hidden /> : null}
         <div className="flex items-center justify-between gap-3 border-t border-line pt-6">
           {step > 0 ? (
             <Button type="button" variant="ghost" onClick={() => go(step - 1)} disabled={Boolean(busy)}>
@@ -563,6 +564,26 @@ export function ProjectWizard({
           </div>
         </div>
       </form>
+
+      <aside aria-label="Your space so far" className={`min-w-0 ${step === 1 || step === 2 ? "" : "hidden lg:block"}`}>
+        <div className="flex flex-col gap-3 lg:sticky lg:top-24">
+          <div className="bg-surface">
+            <SpaceTwin
+              label={sized ? `3D model of your ${v.lengthM} by ${v.widthM} metre space` : "3D model of an empty space"}
+              lengthM={sized ? Number(v.lengthM) : 6}
+              widthM={sized ? Number(v.widthM) : 4}
+              spaceType={v.spaceType}
+              sunSide={v.sunSide}
+              plants={NO_PLANTS}
+              zones={NO_PLANTS}
+              showDims={sized}
+            />
+          </div>
+          <p className="text-sm text-muted">
+            {sized ? "Your space to scale, with the afternoon sun. Drag to turn it." : "Add the size and your space takes shape here."}
+          </p>
+        </div>
+      </aside>
     </div>
   );
 }

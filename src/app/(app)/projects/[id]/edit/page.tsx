@@ -35,7 +35,7 @@ export default async function EditProject({ params }: { params: Promise<{ id: st
         <Link href={`/projects/${id}`} className="text-sm text-muted hover:text-ink">
           Back to plan
         </Link>
-        <h1 className="mt-2 text-3xl">Edit {p.name}</h1>
+        <h1 className="mt-2 text-4xl">Edit {p.name}</h1>
       </div>
       <ProjectWizard initial={initial} projectId={id} />
     </div>

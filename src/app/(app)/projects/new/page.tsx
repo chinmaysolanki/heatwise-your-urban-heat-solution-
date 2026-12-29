@@ -10,7 +10,7 @@ export default async function NewProject() {
   if (user.role === "installer") redirect("/installer");
   return (
     <div className="flex flex-col gap-8">
-      <h1 className="text-3xl">New project</h1>
+      <h1 className="text-4xl">New project</h1>
       <ProjectWizard />
     </div>
   );

@@ -6,7 +6,7 @@ export function LogoMark({ size = 22 }: { size?: number }) {
       <rect x="13" y="1" width="10" height="10" rx="2" fill="#ffc457" />
       <rect x="1" y="13" width="10" height="10" rx="2" fill="#d1434a" />
       <rect x="13" y="13" width="10" height="10" rx="2" fill="#1f3170" />
-      <path d="M15.5 20.5c0-3.6 2.4-5.5 6-5.5 0 3.6-2.4 5.5-6 5.5Z" fill="#7fd1e8" />
+      <path d="M15.5 20.5c0-3.6 2.4-5.5 6-5.5 0 3.6-2.4 5.5-6 5.5Z" fill="#6fe0ff" />
     </svg>
   );
 }

@@ -25,7 +25,7 @@ export default async function SharedPlan({ params }: Props) {
   return (
     <>
       <SiteHeader />
-      <main className="mx-auto flex max-w-6xl flex-col gap-12 px-5 py-10">
+      <main className="mx-auto flex max-w-7xl flex-col gap-12 px-5 py-10">
         <header className="flex flex-col gap-2">
           <p className="text-sm text-muted">Shared garden plan</p>
           <h1 className="text-4xl">{p.name}</h1>

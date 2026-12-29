@@ -8,8 +8,8 @@ export async function SiteHeader() {
   const user = await getUser();
   const home = user?.role === "installer" ? "/installer" : "/dashboard";
   return (
-    <header className="no-print border-b border-line/60">
-      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5">
+    <header className="no-print sticky top-0 z-30 bg-night/85 backdrop-blur">
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-5">
         <Link href={user ? home : "/"} aria-label="HeatWise home">
           <Logo />
         </Link>
@@ -36,6 +36,7 @@ export async function SiteHeader() {
           )}
         </nav>
       </div>
+      <div className="thermal-rule" aria-hidden />
     </header>
   );
 }
@@ -43,7 +44,7 @@ export async function SiteHeader() {
 export function SiteFooter() {
   return (
     <footer className="no-print mt-24 border-t border-line/60">
-      <div className="mx-auto flex max-w-6xl flex-col gap-3 px-5 py-10 text-sm text-faint sm:flex-row sm:justify-between">
+      <div className="mx-auto flex max-w-7xl flex-col gap-3 px-5 py-10 text-sm text-faint sm:flex-row sm:justify-between">
         <p>HeatWise. Climate data from Open-Meteo. Pet-safety from the ASPCA plant list.</p>
         <p className="flex gap-5">
           <Link href="/method" className="hover:text-ink">

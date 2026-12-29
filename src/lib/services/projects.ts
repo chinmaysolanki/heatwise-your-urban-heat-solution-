@@ -42,6 +42,8 @@ export async function listProjects(userId: string) {
       placeName: schema.project.placeName,
       spaceType: schema.project.spaceType,
       areaM2: schema.project.areaM2,
+      lengthM: schema.project.lengthM,
+      widthM: schema.project.widthM,
       plan: schema.project.plan,
       updatedAt: schema.project.updatedAt,
     })

@@ -32,7 +32,7 @@ export function Field({
 }
 
 export const inputClass =
-  "h-10 w-full rounded-md border border-line bg-surface px-3 text-ink placeholder:text-faint hover:border-line-strong focus:border-cool focus:outline-none aria-[invalid=true]:border-danger";
+  "h-11 w-full rounded-[3px] border border-line bg-surface px-3 text-ink placeholder:text-faint hover:border-line-strong focus:border-cool focus:outline-none aria-[invalid=true]:border-danger";
 
 export function Input({ className, ...props }: ComponentProps<"input">) {
   return <input className={clsx(inputClass, className)} {...props} />;
@@ -56,11 +56,11 @@ export function Choice({
   return (
     <label
       className={clsx(
-        "flex cursor-pointer gap-3 rounded-md border px-3.5 py-3 transition-colors",
-        checked ? "border-cool bg-cool/5" : "border-line hover:border-line-strong",
+        "flex cursor-pointer gap-3 rounded-[3px] border px-3.5 py-3 transition-colors",
+        checked ? "border-cool bg-cool/10" : "border-line hover:border-line-strong",
       )}
     >
-      <input type={type} name={name} checked={checked} onChange={onChange} className="mt-1 accent-cool" />
+      <input type={type} name={name} checked={checked} onChange={onChange} className="mt-1 self-start accent-cool" />
       <span className="flex flex-col">
         <span className="text-sm font-medium">{title}</span>
         {detail ? <span className="text-sm text-muted">{detail}</span> : null}

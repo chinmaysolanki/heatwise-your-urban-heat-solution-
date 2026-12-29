@@ -30,6 +30,18 @@ test.describe.serial("homeowner to installer journey", () => {
     const slider = page.getByLabel(/Green cover/);
     await slider.fill("60");
     await expect(page.getByText(/cooler than bare/)).toBeVisible();
+    // Drawing on the roof plants it, and the average drops.
+    await slider.fill("0");
+    await expect(page.getByText(/Draw on the roof/)).toBeVisible();
+    const roof = page.getByRole("img", { name: /Average roof surface 6\d degrees/ });
+    await roof.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(1500);
+    const box = (await roof.boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.32);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5, { steps: 12 });
+    await page.mouse.up();
+    await expect(page.getByText(/cooler than bare/)).toBeVisible();
     await expect(page.getByRole("heading", { name: /An example/ })).toBeVisible();
   });
 
@@ -78,6 +90,8 @@ test.describe.serial("homeowner to installer journey", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Home rooftop" })).toBeVisible();
     await expect(page.getByText("Floor surface, cooler at peak")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Herbs and food" })).toBeVisible();
+    await expect(page.getByRole("img", { name: /3D model of a 10 by 8 metre space/ })).toBeVisible();
+    await page.getByRole("tab", { name: "Top view" }).click();
     await expect(page.getByRole("img", { name: /Plan of a 10 by 8 metre space/ })).toBeVisible();
     await expect(page.getByText(/Within your ₹60,000 budget/)).toBeVisible();
   });

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Plus } from "lucide-react";
+import { PlanThumb } from "@/components/plan/PlanView";
 import { ButtonLink } from "@/components/ui/Button";
 import { inr, range, spaceLabel } from "@/lib/format";
 import { requireUser } from "@/lib/session";
@@ -18,7 +19,7 @@ export default async function Dashboard() {
     <div className="flex flex-col gap-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-3xl">Your projects</h1>
+          <h1 className="text-4xl">Your projects</h1>
           <p className="mt-1 text-muted">Hi {user.name.split(" ")[0]}. Open a plan to change it, share it or get quotes.</p>
         </div>
         <ButtonLink href="/projects/new">
@@ -36,26 +37,28 @@ export default async function Dashboard() {
           <ButtonLink href="/projects/new">Plan my first space</ButtonLink>
         </div>
       ) : (
-        <ul className="divide-y divide-line border-y border-line">
+        <ul className="grid gap-x-6 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
           {projects.map((p) => (
             <li key={p.id}>
-              <Link
-                href={`/projects/${p.id}`}
-                className="grid gap-1 px-2 py-4 transition-colors hover:bg-surface sm:grid-cols-[2fr_1fr_1fr_1fr] sm:items-center sm:gap-4"
-              >
-                <span>
-                  <span className="block font-medium">{p.name}</span>
-                  <span className="block text-sm text-muted">
-                    {spaceLabel[p.spaceType]} in {p.placeName.split(",")[0]}, {p.areaM2.toFixed(0)} m²
+              <Link href={`/projects/${p.id}`} className="group flex flex-col gap-4">
+                <span className="grid aspect-[16/10] place-items-center bg-surface p-5 transition-colors group-hover:bg-raised">
+                  <PlanThumb plan={p.plan} lengthM={p.lengthM} widthM={p.widthM} />
+                </span>
+                <span className="flex items-start justify-between gap-4">
+                  <span className="min-w-0">
+                    <span className="block truncate text-lg font-medium">{p.name}</span>
+                    <span className="block text-sm text-muted">
+                      {spaceLabel[p.spaceType]} in {p.placeName.split(",")[0]}, {p.areaM2.toFixed(0)} m²
+                    </span>
+                    <span className="block text-sm text-faint">
+                      Updated {p.updatedAt.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                    </span>
                   </span>
-                </span>
-                <span className="text-sm">
-                  <span className="text-cool tabular">{range(p.plan.cooling.surfaceDropC, " °C")}</span>
-                  <span className="text-faint"> cooler floor</span>
-                </span>
-                <span className="text-sm tabular">{inr(p.plan.totalCostInr)}</span>
-                <span className="text-sm text-faint">
-                  Updated {p.updatedAt.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                  <span className="shrink-0 text-right">
+                    <span className="readout block text-lg text-cool">{range(p.plan.cooling.surfaceDropC, " °C")}</span>
+                    <span className="block text-sm text-muted">cooler floor</span>
+                    <span className="block text-sm tabular">{inr(p.plan.totalCostInr)}</span>
+                  </span>
                 </span>
               </Link>
             </li>
