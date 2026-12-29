@@ -1,0 +1,92 @@
+@import "tailwindcss";
+
+@theme {
+  --color-night: #0d1317;
+  --color-surface: #141c21;
+  --color-raised: #1b252b;
+  --color-line: #2a363e;
+  --color-line-strong: #3a4a54;
+  --color-ink: #e9eef0;
+  --color-muted: #93a3ac;
+  --color-faint: #64757f;
+  --color-cool: #7fd1e8;
+  --color-warn: #ffb547;
+  --color-danger: #ff6b5b;
+
+  /* Thermal ramp, coldest to hottest. Used for temperature data only. */
+  --color-t0: #1f3170;
+  --color-t1: #4b2f8f;
+  --color-t2: #8e2f8a;
+  --color-t3: #d1434a;
+  --color-t4: #f0822f;
+  --color-t5: #ffc457;
+  --color-t6: #fff2b8;
+
+  --font-display: "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background: var(--color-night);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    min-height: 100dvh;
+    font-size: 1rem;
+    line-height: 1.55;
+  }
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.08;
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-cool);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  ::selection {
+    background: #4b2f8f;
+    color: #fff;
+  }
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  html,
+  body {
+    background: #fff !important;
+    color: #111 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}
