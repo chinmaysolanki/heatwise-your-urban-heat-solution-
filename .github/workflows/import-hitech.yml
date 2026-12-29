@@ -1,0 +1,23 @@
+name: Import design
+on:
+  push:
+    branches: [hitech-design]
+    paths: [".github/workflows/import-hitech.yml"]
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/hitech-design
+          echo "0b4526c879019f939ac2eb2cd065dbba56152b724b8cbbfe7efed6e8a564f75a  hitech.patch" | sha256sum -c
+          mv hitech.patch "$RUNNER_TEMP/p"
+          git apply "$RUNNER_TEMP/p"
+          git add -A
+          git config user.name chinmaysolanki
+          git config user.email chinmaysolanki@users.noreply.github.com
+          git commit -qm "New interface: thermal colour system, 3D space model, floor heat view"
+          git push origin HEAD:hitech-design
