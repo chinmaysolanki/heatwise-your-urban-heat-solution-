@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 const point = z.object({ x: z.number().finite().min(0).max(20000), y: z.number().finite().min(0).max(20000) });
+/** Camera scan corners in metres, relative to where the scan started, so they can be negative. */
+const floorPoint = z.object({ x: z.number().finite().min(-200).max(200), y: z.number().finite().min(-200).max(200) });
 
 export const preferencesSchema = z.object({
   food: z.boolean(),
@@ -11,10 +13,13 @@ export const preferencesSchema = z.object({
 });
 
 export const measurementSchema = z.object({
-  method: z.enum(["manual", "photo"]),
+  method: z.enum(["manual", "photo", "ar"]),
   referencePx: z.tuple([point, point]).optional(),
   referenceLengthM: z.number().positive().max(20).optional(),
   outlinePx: z.array(point).min(3).max(40).optional(),
+  outlineM: z.array(floorPoint).min(3).max(40).optional(),
+  closureM: z.number().min(0).max(20).optional(),
+  tapeScale: z.number().min(0.9).max(1.1).optional(),
   areaM2: z.number().positive().max(2000),
   lengthM: z.number().min(1).max(60),
   widthM: z.number().min(1).max(60),

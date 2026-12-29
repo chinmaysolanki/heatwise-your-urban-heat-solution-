@@ -100,6 +100,17 @@ export default function Method() {
           </p>
         </Section>
 
+        <Section title="Camera scan">
+          <p>
+            On Android phones with Chrome and Google&apos;s AR support, the phone tracks its own movement and finds the floor
+            through the camera. Each corner is the median of about 30 readings, taken from within 2.5 m, and is refused if the
+            phone moves. At the end you measure corner 1 again. The gap shows how far tracking drifted, and we spread it over
+            the corners with the compass rule that surveyors use. If the gap is over 3 % of the distance walked, we ask for a
+            new scan. You can then enter the tape length of one side, which corrects the scale of every side. A phone scan is
+            still not a survey: use a tape or laser meter for anything you will cut or build to size.
+          </p>
+        </Section>
+
         <Section title="Photo measuring">
           <p>
             Put an object of known size flat on the floor (an A4 sheet is 0.297 m on its long side), take the photo from as
